@@ -141,7 +141,7 @@ The titlebar height is `--titlebar-h` (46px) where present.
 ## 3. Sidebar spec (key rules)
 
 - Sections: All Notes / Pinned / Templates (with counts); Notebooks (heading + search + new buttons); Status (No status, Active, On Hold, Completed, Dropped); Tags (colour dots).
-- Rows use `.side-row` with padding `6px` for top-level, `20px` for nested (indent per depth).
+- Rows use `.side-row` (CSS padding: `0 8px`; height 28px; radius 6px; font-size 13px). Notebook rows additionally carry an inline `padding-left: 6 + depth * 14`.
 - Footer: save status (click to save now).
 - Workspace banner when a workspace is active.
 
@@ -217,3 +217,34 @@ The current icon set is Lucide (the app uses `lucide-react` ^1.97.0). gpuicn shi
 3. No icon set changes: the same glyph, same stroke width, same size, same color tokens (`--text-2`, `--accent-text`, etc.) as today.
 
 The authoritative list of icons used in the shell is in the source imports (`src/renderer/src/components/*.tsx`).
+
+## 10. Component style specs (extracted from `styles.css`)
+
+These are the authoritative numbers for the shell components. Where an earlier section gives a rule of thumb, these values win.
+
+| Selector | Rule |
+| --- | --- |
+| `.side-row` | `display: flex; align-items: center; gap: 8px; height: 28px; width: 100%; padding: 0 8px; border-radius: 6px; font-size: 13px; font-weight: 500; color: var(--text-2)`. |
+| `.side-row.is-active` | `background: var(--bg-active); color: var(--text)`. |
+| `.note-item` | `display: flex; flex-direction: column; gap: 4px; padding: 10px 10px 10px 11px; border-radius: 8px; border: 1px solid transparent; cursor: default; position: relative; flex: none; transition: background 0.08s ease`. |
+| `.btn` | `display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 13px; border-radius: 7px; font-size: 13px; font-weight: 500; color: var(--text); background: var(--bg-hover); border: 1px solid transparent; white-space: nowrap; user-select: none`. |
+| `.icon-btn` | `display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; color: var(--text-2); flex: none`. |
+| `.menu-item` | `display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px 0 6px; border-radius: 6px; font-size: 12.5px; color: var(--text); text-align: left`. |
+| `.format-btn` | `width: 27px; height: 26px; display: grid; place-items: center; border-radius: 5px; color: var(--text-2)`. |
+| `.kbd` | `min-width: 18px; height: 19px; padding: 0 5px; border-radius: 4px; background: var(--kbd-bg); border: 1px solid var(--kbd-border); font-size: 10.5px; font-weight: 500; color: var(--text-2); line-height: 1; white-space: nowrap; letter-spacing: 0.01em; flex: none; vertical-align: middle`. |
+| `.status-dot` | `display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none`. |
+| `.list-title` | `font-size: 14px; font-weight: 700; letter-spacing: -0.01em; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0`. |
+| `.editor-title-input` | `flex: 1; min-width: 0; height: 32px; padding: 2px 0; background: transparent; border: none; outline: none; font-size: 21px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.3; color: var(--text); user-select: text`. |
+| `.format-toolbar` | `display: flex; align-items: center; flex-wrap: wrap; gap: 2px; row-gap: 4px; padding: 0 24px 8px 24px; flex: none`. |
+| `.bulk-bar` | `flex: none; display: flex; align-items: center; gap: 3px; margin: 0 10px 6px; padding: 4px 4px 4px 10px; border-radius: 7px; background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent)`. |
+| `.trash-toolbar` | `flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 14px 8px; font-size: 11.5px; color: var(--text-3)`. |
+| `.palette-item` | `display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 6px 10px; border-radius: 8px; cursor: default; transition: background 0.06s ease`. |
+| `.palette-input` | `flex: 1; min-width: 0; height: 32px; background: transparent; border: none; outline: none; font-size: 15.5px; font-weight: 450; letter-spacing: -0.005em; color: var(--text); user-select: text`. |
+| `.toast` | `pointer-events: auto; display: flex; align-items: center; gap: 9px; min-height: 40px; max-width: 100%; padding: 8px 8px 8px 12px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-md); font-size: 12.5px; color: var(--text)`. |
+| `.editor-status` | `flex: none; height: 27px; display: flex; align-items: center; gap: 14px; padding: 0 16px; border-top: 1px solid var(--border-subtle); font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; background: var(--bg-editor)`. |
+| `.sidebar` (book rows) | Notebook rows use inline `padding-left: 6 + depth * 14` (see `Sidebar.tsx`); top-level rows otherwise match `.side-row`. |
+
+### 10.1 Notes on the source of truth
+
+- `src/renderer/src/styles.css` is the final source of truth for these numbers.
+- Component markup (`src/renderer/src/components/*.tsx`) shows how the classes combine (e.g., `.side-row` + `.book-row` + inline `paddingLeft`).
