@@ -84,3 +84,21 @@ pub struct PersistedData {
 pub fn seed_data() -> PersistedData {
     serde_json::from_str(include_str!("seed.json")).expect("seed.json should parse")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seed_data_parses() {
+        let data = seed_data();
+        assert_eq!(data.notebooks.len(), 7);
+        assert_eq!(data.tags.len(), 7);
+        assert_eq!(data.notes.len(), 8);
+        assert!(data.notes.iter().any(|n| n.isTemplate));
+        assert!(data
+            .notes
+            .iter()
+            .any(|n| n.deletedAt.is_some() && n.trashedFromBookId.is_some()));
+    }
+}
