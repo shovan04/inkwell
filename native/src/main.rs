@@ -7,7 +7,6 @@ use gpui::{
 use gpui_icons::{LucideAssetSource, LucideIcon, lucide};
 use gpui_platform::application;
 
-use crate::data::PersistedData;
 
 // Design tokens from UI-GUIDE.md (midnight theme).
 fn bg_app() -> gpui::Rgba {
@@ -21,9 +20,6 @@ fn bg_list() -> gpui::Rgba {
 }
 fn bg_editor() -> gpui::Rgba {
     rgb(0x1e2029)
-}
-fn text() -> gpui::Rgba {
-    rgb(0xe6e8ef)
 }
 fn text_2() -> gpui::Rgba {
     rgb(0xa6acbd)
