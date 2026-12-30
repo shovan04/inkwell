@@ -1,0 +1,38 @@
+appId: com.shovan.inkwell
+productName: Inkwell
+copyright: Copyright © 2026 Shovan
+
+directories:
+  buildResources: resources
+  output: dist
+
+files:
+  - out/**/*
+  - package.json
+  - README.md
+  - PLAN.md
+  - LICENSE
+
+asar: true
+
+mac:
+  icon: resources/icon.icns
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  notarize: false
+
+linux:
+  icon: resources/icon.png
+  category: Utility
+  target:
+    - target: zip
+      arch: [x64, arm64]
+
+dmg:
+  artifactName: Inkwell-${version}-${arch}.${ext}

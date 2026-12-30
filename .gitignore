@@ -1,0 +1,12 @@
+node_modules
+out
+dist
+release
+/screenshots
+.DS_Store
+*.log
+*.tsbuildinfo
+coverage
+.env
+.env.*
+!.env.example
