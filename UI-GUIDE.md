@@ -1,6 +1,6 @@
 # Inkwell UI design guide (strict spec)
 
-This document specifies the current Inkwell UI exactly, so a native (Rust) re-implementation can reproduce it without visual changes. It is the authoritative summary of `src/renderer/src/styles.css`, `src/renderer/src/data/themes.ts`, and the component markup. Where the stylesheet is the final source of truth, this guide points to it.
+This document specifies the current Inkwell UI exactly, so a native (Rust) re-implementation can reproduce it without visual changes. It is the authoritative summary of `src/renderer/src/styles.css`, `src/renderer/src/data/themes.ts`, and the component markup. Where the stylesheet is the final source of truth, this guide points to it. (The Electron source tree is preserved in the git history — branch `main` — if the exact stylesheet or component markup is needed; the working tree contains only the native Rust port under `native/`.)
 
 **Icon policy (explicit):** All UI icons come from **Lucide** (the app uses `lucide-react` ^1.97.0). The replacement library, **gpuicn**, provides the Lucide 1.89.0 icon set (2,181 icons) as Rust names. Icon names carry over for icons present in both versions (e.g., `SquarePen` → the `gpui-icons` Rust name for `SquarePen`). No icon set changes.
 
