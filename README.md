@@ -157,6 +157,9 @@ CODE_OF_CONDUCT.md           community expectations
 LICENSE                      MIT license + clean-room note
 PLAN.md                      reverse-engineering notes, feature matrix, architecture, data model,
                             UI spec, roadmap, legal/clean-room notes
+UI-GUIDE.md                 strict visual spec of the current UI (tokens, layout, chrome,
+                            component rules, icon policy: Lucide 1.89.0 / gpuicn)
+NATIVE-PLAN.md              decision record for the native (no webview) Rust rewrite
 ```
 
 ## Packaging & distribution
