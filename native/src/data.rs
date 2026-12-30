@@ -1,0 +1,86 @@
+//! Seed data (ported from the Electron seed) plus the data model.
+//!
+//! Field names follow the JSON shape (`camelCase`), matching the
+//! persistence format.
+
+use serde::Deserialize;
+
+#[derive(Debug, Clone, Deserialize)]
+#[allow(non_snake_case)]
+pub struct Notebook {
+    pub id: String,
+    pub name: String,
+    pub parentId: Option<String>,
+    pub icon: String,
+    pub createdAt: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[allow(non_snake_case)]
+pub struct Tag {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[allow(non_snake_case)]
+pub struct Note {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub bookId: String,
+    pub tags: Vec<String>,
+    pub status: String,
+    pub pinned: bool,
+    pub createdAt: i64,
+    pub updatedAt: i64,
+    pub deletedAt: Option<i64>,
+    #[serde(default)]
+    pub isTemplate: bool,
+    #[serde(default)]
+    pub trashedFromBookId: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[allow(non_snake_case)]
+pub struct ThemeAppearance {
+    pub dark: String,
+    pub light: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[allow(non_snake_case)]
+pub struct Settings {
+    pub themeId: String,
+    pub lastThemeByAppearance: ThemeAppearance,
+    pub editorMode: String,
+    pub editorFont: String,
+    pub editorFontSize: i64,
+    pub editorLineHeight: f64,
+    pub showLineNumbers: bool,
+    pub lineWrapping: bool,
+    pub showToolbar: bool,
+    pub spellcheck: bool,
+    pub defaultStatus: String,
+    pub recentTemplates: Vec<String>,
+    pub lastBookId: String,
+    pub lastNoteId: String,
+    pub collapsedBooks: std::collections::HashMap<String, bool>,
+    pub sortOrder: String,
+    pub sidebarVisible: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[allow(non_snake_case)]
+pub struct PersistedData {
+    pub notebooks: Vec<Notebook>,
+    pub tags: Vec<Tag>,
+    pub notes: Vec<Note>,
+    pub settings: Settings,
+}
+
+/// The first-run workspace, loaded from the embedded seed JSON.
+pub fn seed_data() -> PersistedData {
+    serde_json::from_str(include_str!("seed.json")).expect("seed.json should parse")
+}

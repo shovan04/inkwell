@@ -2245,6 +2245,8 @@ dependencies = [
  "gpui",
  "gpui-icons",
  "gpui_platform",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
