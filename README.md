@@ -6,47 +6,41 @@ clean-room implementation: no Inkdrop code, assets, branding or content is inclu
 
 ![Inkwell overview](docs/screenshots/overview.png)
 
-- **Three panes** — notebooks/tags/statuses, a searchable note list, and a Markdown editor
-  with live preview and split view.
-- **Telescope** — one command palette with scoped sources for commands, notebooks, tags,
-  headings and themes.
-- **Real Markdown** — CodeMirror 6 editing, markdown-it preview with KaTeX, highlight.js,
-  Mermaid, task lists, tables, note links and copy-code buttons.
+- **Three panes** — notebooks/tags/statuses, a searchable note list, and a native Rust editor
+  (GPUI, no webview) with live preview and split view.
+- **Telescope** — one command palette with scoped sources for views, notebooks, tags and notes
+  (`> `, `b `, `t `, `# `/`n ` prefixes).
+- **Real Markdown** — pulldown-cmark preview (tables, task lists, footnotes, math source
+  blocks, wiki links) with syntect-highlighted code, clickable task checkboxes and a note
+  link picker.
 - **Notes & organisation** — nested notebooks, coloured tags, statuses, pinning, trash with
-  restore/permanent delete/empty trash, and full-text search with qualifiers and exclusions.
-- **Templates** — 19 built-in templates plus your own; apply to the open note, create a new
-  note, fork/customize, and recent usage.
-- **8 themes** — four dark, four light, with per-appearance memory and live CSS theming.
-- **Local-first** — a single atomic JSON file, autosave, automatic first-save backup, export/
-  import of Markdown/JSON, and optional restore. No network calls by default.
+  restore/permanent delete/empty trash, workspaces, and full-text search with qualifiers.
+- **Templates** — 19 built-in templates plus your own; create/apply, fork/customize, edit
+  custom templates in the Templates workspace, and recent usage.
+- **8 themes** — four dark, four light, with per-appearance memory.
+- **Local-first** — a single atomic JSON file, autosave, first-save backup, and Markdown/JSON
+  export/import (files, folders and backups) via native file dialogs. No network calls.
 
 ## Requirements
 
-- macOS 12+ (or Windows/Linux for the source; packaging is configured for macOS and Linux zip)
-- Node.js 20.19+ (or 22+) and npm
-- Electron 45, React 19, TypeScript 7, Vite 8, electron-vite 6, zustand 5
+- Rust stable (edition 2024) and Cargo. The app targets macOS with GPUI's macOS backend.
+- The original Electron app lives on branch `main`; it needs Node 20+/npm and the toolchain
+  listed there. This branch is the native Rust port.
 
 ## Run from source
 
 ```bash
-npm install
-npm run dev      # electron-vite dev (renderer + main with hot reload)
+cargo run --release      # build and run the native app
+cargo test               # unit tests (parser, search, templates, persistence)
+cargo build --release    # optimized binary in target/release/
 ```
 
-Useful scripts:
+The workspace is stored in `data.json` (next to the data directory, or under
+`$INKWELL_USER_DATA` when set), with `data.backup.json` kept from the first save. Set
+`INKWELL_USER_DATA=/some/path` to override it (useful for tests or portable setups).
 
-```bash
-npm run build        # build main/preload/renderer into out/
-npm run start        # run the built app
-npm run typecheck    # TypeScript checks for node + web configs
-npm run package      # unsigned macOS build in dist/ (--dir)
-npm run dist         # macOS DMG + zip (arm64/x64) via electron-builder
-npm run test:e2e     # build, then run both end-to-end suites (Playwright _electron)
-```
-
-The app stores its workspace in `data.json` under the Electron `userData` directory
-(by default `~/Library/Application Support/Inkwell`). Set `INKWELL_USER_DATA=/some/path`
-to override it (useful for tests or portable setups).
+The Electron app's npm scripts (`npm run dev`, `npm run build`, `npm run dist`,
+`npm run test:e2e`) apply to branch `main`, not to this native branch.
 
 ## Quick start
 
@@ -61,16 +55,16 @@ to override it (useful for tests or portable setups).
 4. Search with the filter field: `tag:reference`, `book:projects`, `status:active`,
    `title:roadmap`, `body:mermaid`, `"quoted phrase"`, and `-tag:shortcuts` exclusions.
    In a notebook/status/tag view the scope chip switches the filter to all notes.
-5. Open **⌘K** for Telescope. Type a prefix + Space to scope: `> ` commands, `b ` notebooks,
-   `t ` tags, `#` headings in the current note, `h ` themes. Enter runs/opens, ⌘↵ uses the
-   secondary action (e.g. create as workspace / search with tag / open as workspace), ⇧↵ the
-   other (move current note / tag current note / move current note here).
-6. Templates: **⌘T** or the palette command `Use Template…` opens the picker. Apply to the open
-   note (⌘↵ creates a new note instead). In the Templates workspace you can customize/fork a
-   built-in, rename, duplicate, delete and pin templates.
+5. Open **⌘K** for Telescope. Prefix + Space scopes it: `> ` views, `b ` notebooks,
+   `t ` tags, `# `/`n ` notes. Enter opens the item; the template picker (⌘T or a note’s
+   → Use Template…) applies to the open note on Enter and creates a new note with Mod+Enter.
+6. Templates: **⌘T** opens the picker with search, a preview and recent templates. In the
+   Templates view you can create/edit custom templates, fork built-ins, and duplicate/delete
+   them; clicking a built-in creates a note.
 7. Back up: Settings → Data & Backup → Export Backup…; restore with Import Backup… (replaces
-   the workspace after confirmation). Import Markdown files into an “Imported” notebook.
-   Export a single note with its context menu → Export as Markdown… / Export as HTML….
+   the workspace after confirmation). Import Markdown files or a whole folder; frontmatter
+   `title`, `tags`, `status` and `notebook:` are honored. Export a note from its context menu
+   → Export as Markdown… / Export as HTML….
 
 ### Search qualifiers
 
@@ -103,9 +97,8 @@ chip shows whether the filter is view-scoped or global.
 | Back / forward (note history) | ⌘←/→ (Alt+←/→ elsewhere) |
 | Editor formats | apply inside the editor (Markdown-aware); list view actions use the context menus |
 
-The Keymap preferences tab lists every binding (39 entries) and where each applies. The native
-menu displays accelerators but the renderer owns key handling, so behaviour is consistent
-inside and outside the editor.
+The Keymap preferences tab lists the current bindings. The app handles key events natively,
+and editor formats apply while the body editor is focused.
 
 ## Templates
 
@@ -115,7 +108,7 @@ with `{{date}}`/`{{time}}`/`{{datetime}}` tokens, and a Markdown body. Applying 
 note replaces the body, merges/creates tags, sets the status only if the note has none, and
 keeps the title when non-empty. Creating from a template places the new note in the current
 notebook (or last used notebook). Custom templates are notes flagged as templates; the
-Templates workspace can edit, fork, rename, duplicate, delete and pin them, and recent
+Templates view can create/edit them, fork built-ins, and duplicate/delete them, and recent
 templates appear at the top of the picker.
 
 ## Data, backup & privacy
@@ -126,9 +119,9 @@ templates appear at the top of the picker.
 - Autosave runs shortly after changes; the sidebar footer shows the save state and saves now
   when clicked (⌘S).
 - Backup export is a complete JSON snapshot; import replaces the workspace after a confirmation
-  dialog. Markdown imports strip YAML frontmatter, prefer a frontmatter title (leaving the body
-  intact) or fall back to a leading `# H1` (which is removed and used as the title), and place
-  notes in an “Imported” notebook.
+  dialog. Markdown imports (files or a folder) use the current/last notebook unless a
+  `notebook:` frontmatter path matches, read frontmatter `title`/`tags`/`status`, and keep the
+  body intact (falling back to a leading `# H1` or the filename for the title).
 - Everything stays on your machine by default. The app has no telemetry and makes no network
   calls; external links opened from notes are handed to the OS browser.
 
@@ -156,6 +149,9 @@ docs/screenshots/          README screenshots (from git history)
 
 ## Packaging & distribution
 
+> The steps below describe the Electron app on branch `main`. The native branch is built with
+> Cargo (`cargo build --release`); native distribution packaging is not configured here.
+
 `electron-builder.yml` produces a macOS DMG + zip (arm64/x64) and a Linux zip, with the Inkwell
 icon and a drag-to-Applications DMG layout. `npm run dist` builds and packages; `npm run package`
 makes an unpackaged directory for quick inspection.
@@ -169,6 +165,9 @@ makes an unpackaged directory for quick inspection.
   rendering needs it there); packaged builds use the app CSP and do not.
 
 ## Troubleshooting
+
+> The npm/Electron commands below apply to branch `main`; for the native app use
+> `cargo build --release` / `cargo test`.
 
 - **Blank window / build errors:** run `npm run build` and `npm run typecheck`; ensure `out/`
   exists (the dev server builds on demand).
