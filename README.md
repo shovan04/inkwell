@@ -115,7 +115,8 @@ templates appear at the top of the picker.
 
 - Workspace: one JSON file (`{ version, savedAt, data }`) with notebooks, tags, notes and
   settings. Writes are atomic (temp file + rename); the first save of a session keeps
-  `data.backup.json`.
+  `data.backup.json`. The active workspace (a notebook) is stored in settings and restored on
+  startup; while it is active, note views are scoped to that notebook and its sub-notebooks.
 - Autosave runs shortly after changes; the sidebar footer shows the save state and saves now
   when clicked (⌘S).
 - Backup export is a complete JSON snapshot; import replaces the workspace after a confirmation
