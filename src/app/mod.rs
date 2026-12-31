@@ -967,6 +967,7 @@ struct InkwellShell {
     settings_tab: SettingsTab,
     settings_focus: FocusHandle,
     settings_scroll: ScrollHandle,
+    template_selected_key: Option<String>,
     template_picker_open: bool,
     template_picker_active: usize,
     template_picker_focus: FocusHandle,
@@ -1227,6 +1228,7 @@ impl InkwellShell {
             settings_tab: SettingsTab::General,
             settings_focus,
             settings_scroll: ScrollHandle::new(),
+            template_selected_key: None,
             template_picker_open: false,
             template_picker_active: 0,
             template_picker_focus,
@@ -1550,7 +1552,15 @@ impl Render for InkwellShell {
             root = root.child(self.render_list(window, cx));
         }
 
-        let editor = self.render_editor(&blocks, window, cx);
+        let editor = if matches!(self.view, View::Templates) && self.selected_note_id.is_none() {
+            let body = self.template_selected_key.as_ref()
+                .and_then(|key| self.template_entries().into_iter().find(|entry| &entry.key == key))
+                .map(|entry| entry.body).unwrap_or_default();
+            let template_blocks = self.preview_blocks_for(&body);
+            self.render_template_detail(&template_blocks, cx)
+        } else {
+            self.render_editor(&blocks, window, cx).into_any_element()
+        };
         if self.distraction_free {
             root = root.justify_center().child(
                 div()

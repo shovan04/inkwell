@@ -240,12 +240,15 @@ impl InkwellShell {
             );
         }
         for (entry_index, entry) in filtered.iter().enumerate() {
+            if entry_index == 0 || filtered[entry_index - 1].category != entry.category {
+                rows.push(div().px(px(10.)).pt(px(12.)).pb(px(4.))
+                    .text_size(px(10.)).font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text_3()).child(entry.category.to_uppercase()).into_any_element());
+            }
             let key = entry.key.clone();
             let menu_key = key.clone();
             let is_custom = entry.kind == "custom";
-            let card_note_id = entry.note_id.clone();
-            let card_selected = self.view == View::Templates
-                && card_note_id.as_deref() == self.selected_note_id.as_deref();
+            let card_selected = self.template_selected_key.as_deref() == Some(entry.key.as_str());
             let name = entry.name.clone();
             let description = entry.description.clone();
             let mut meta_parts = vec![entry.category.clone()];
@@ -277,18 +280,11 @@ impl InkwellShell {
                     .hover(|s| s.bg(theme.hover()))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.note_list_scroll.scroll_to_item(entry_index);
-                        if is_custom {
-                            if let Some(note_id) = card_note_id.clone() {
-                                this.selected_ids = vec![note_id.clone()];
-                                this.selected_note_id = Some(note_id.clone());
-                                this.view = View::Templates;
-                                this.load_note(Some(note_id), window, cx);
-                                cx.notify();
-                                return;
-                            }
-                        }
-                        this.create_note_from_template_key(&key, window, cx);
+                        this.template_selected_key = Some(key.clone());
+                        this.selected_note_id = None;
+                        this.selected_ids.clear();
+                        this.load_note(None, window, cx);
+                        cx.notify();
                     }))
                     .on_mouse_down(
                         MouseButton::Right,
@@ -410,6 +406,22 @@ impl InkwellShell {
                             ),
                     ),
             )
+            .child(div().flex_none().px(px(10.)).pb(px(8.))
+                .child(div().id("template-filter").track_focus(&self.search_focus)
+                    .on_key_down(cx.listener(Self::search_key_down))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        window.focus(&this.search_focus, cx);
+                        cx.notify();
+                    }))
+                    .h(px(32.)).px(px(9.)).rounded(px(7.)).bg(theme.input())
+                    .border_1().border_color(theme.border_subtle()).flex().items_center().gap(px(7.))
+                    .child(icon_color(LucideIcon::Search, 14., theme.text_3()))
+                    .child(div().flex_1().text_size(px(12.5))
+                        .text_color(if query.is_empty() { theme.text_3() } else { theme.text() })
+                        .child(if query.is_empty() { "Filter templates".to_string() } else { self.search.clone() }))
+                    .when(!query.is_empty(), |el| el.child(div().id("clear-template-filter")
+                        .child(icon_color(LucideIcon::X, 13., theme.text_3()))
+                        .on_click(cx.listener(|this, _, _, cx| { this.search.clear(); cx.notify(); })))) ))
             .child(
                 div()
                     .id("template-list-scroll")
@@ -427,10 +439,84 @@ impl InkwellShell {
             .child(
                 self.list_footer(
                     &theme,
-                    "Click a custom template to edit it · click a built-in to create a note",
+                    "Select a template to preview",
                     None,
                 ),
             )
+            .into_any_element()
+    }
+
+    pub(super) fn render_template_detail(
+        &self,
+        blocks: &[Block],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = self.current_theme();
+        let entry = self.template_selected_key.as_ref().and_then(|key|
+            self.template_entries().into_iter().find(|entry| &entry.key == key));
+        let Some(entry) = entry else {
+            return div().flex_1().size_full().bg(theme.editor()).flex()
+                .items_center().justify_center().text_color(theme.text_3())
+                .child("Select a template to preview").into_any_element();
+        };
+        let use_key = entry.key.clone();
+        let edit_key = entry.key.clone();
+        let custom_id = entry.note_id.clone();
+        let mut tasks = 0;
+        let preview = self.render_blocks(blocks, &theme, theme.text(), false, false, cx, &mut tasks);
+        let source = entry.body.lines().enumerate().map(|(i, line)| {
+            let heading = line.trim_start().starts_with('#');
+            div().flex().gap(px(12.)).text_size(px(12.)).font_family("Menlo")
+                .child(div().w(px(30.)).text_color(theme.text_3()).child((i + 1).to_string()))
+                .child(div().flex_1().text_color(if heading { theme.accent_text() } else { theme.text() })
+                    .child(if line.is_empty() { " ".to_string() } else { line.to_string() }))
+        }).collect::<Vec<_>>();
+        let action = |id: &'static str, label: &'static str, primary: bool| {
+            div().id(id).px(px(12.)).h(px(30.)).rounded(px(7.)).flex().items_center()
+                .text_size(px(12.)).font_weight(FontWeight::MEDIUM).cursor_pointer()
+                .bg(if primary { theme.accent() } else { theme.hover() })
+                .text_color(if primary { theme.accent_contrast() } else { theme.text() })
+                .child(label)
+        };
+        div().flex_1().min_w(px(0.)).min_h(px(0.)).h_full().flex().flex_col().bg(theme.editor())
+            .child(div().flex_none().px(px(20.)).py(px(12.)).flex().flex_col().gap(px(10.))
+                .border_b_1().border_color(theme.border_subtle())
+                .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD)
+                    .text_color(theme.text()).child(entry.name.clone()))
+                .child(div().flex().items_center().gap(px(8.))
+                    .child(div().flex_1().min_w(px(0.)).text_size(px(12.)).text_color(theme.text_2())
+                        .child(format!("{} template · {}", if entry.kind == "custom" { "Custom" } else { "Built-in" }, entry.category)))
+                    .child(action("use-template", "Use Template", true)
+                        .on_click(cx.listener(move |this, _, window, cx| this.create_note_from_template_key(&use_key, window, cx))))
+                    .child(action("edit-template", if entry.kind == "custom" { "Edit" } else { "Customize" }, false)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if let Some(id) = custom_id.clone() {
+                                this.selected_note_id = Some(id.clone());
+                                this.selected_ids = vec![id.clone()];
+                                this.load_note(Some(id), window, cx);
+                            } else {
+                                this.fork_template(&edit_key, window, cx);
+                            }
+                            cx.notify();
+                        })))))
+            .child(div().px(px(16.)).pt(px(12.)).pb(px(6.)).text_size(px(12.))
+                .text_color(theme.text_2()).child(if entry.kind == "custom" {
+                    "Use Template creates a note from this template."
+                } else {
+                    "Built-in templates are read-only. Customize creates an editable copy."
+                }))
+            .child(div().flex_1().min_h(px(0.)).min_w(px(0.)).flex().gap(px(10.)).p(px(16.))
+                .child(div().flex_1().min_w(px(0.)).min_h(px(0.)).flex().flex_col()
+                    .rounded(px(9.)).border_1().border_color(theme.border_subtle()).overflow_hidden()
+                    .child(div().px(px(12.)).py(px(9.)).text_size(px(11.)).text_color(theme.text_3())
+                        .child("MARKDOWN · Read-only"))
+                    .child(div().id("template-source-scroll").flex_1().min_h(px(0.))
+                        .overflow_y_scroll().px(px(10.)).children(source)))
+                .child(div().flex_1().min_w(px(0.)).min_h(px(0.)).flex().flex_col()
+                    .rounded(px(9.)).border_1().border_color(theme.border_subtle()).overflow_hidden()
+                    .child(div().px(px(12.)).py(px(9.)).text_size(px(11.)).text_color(theme.text_3()).child("PREVIEW"))
+                    .child(div().id("template-preview-scroll").flex_1().min_h(px(0.))
+                        .overflow_y_scroll().px(px(14.)).py(px(10.)).flex().flex_col().children(preview))))
             .into_any_element()
     }
 

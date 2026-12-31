@@ -2,20 +2,22 @@ use super::*;
 
 impl InkwellShell {
     pub(super) fn setting_row(&self, theme: &Theme, label: &str, control: impl IntoElement) -> Div {
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(16.))
-            .py(px(10.))
-            .border_b_1()
-            .border_color(theme.border_subtle())
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(theme.text())
-                    .child(label.to_string()),
-            )
+        let description = match label {
+            "Line numbers" => "Display the line-number gutter beside the editor.",
+            "Line wrapping" => "Wrap long lines to fit the editor pane.",
+            "Format toolbar" => "Show formatting actions above the editor.",
+            "Spellcheck" => "Underline misspelled words while editing.",
+            "Editor font" => "Choose the typeface used in the Markdown editor.",
+            "Font size" => "Adjust the editor text size.",
+            "Line height" => "Adjust spacing between lines of editor text.",
+            _ => "",
+        };
+        div().flex().items_center().justify_between().gap(px(16.)).px(px(14.)).py(px(12.))
+            .rounded(px(8.)).bg(theme.elevated()).border_1().border_color(theme.border_subtle())
+            .child(div().flex_1().min_w(px(0.)).flex().flex_col().gap(px(4.))
+                .child(div().text_size(px(13.)).text_color(theme.text()).child(label.to_string()))
+                .when(!description.is_empty(), |el| el.child(div().text_size(px(11.5))
+                    .text_color(theme.text_3()).child(description))))
             .child(control)
     }
 
@@ -26,23 +28,27 @@ impl InkwellShell {
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
-        div()
+        let toggle = matches!(label, "On" | "Off");
+        let enabled = label == "On";
+        let button = div()
             .id(SharedString::from(format!("setting-btn-{}", label.replace(' ', "-"))))
-            .h(px(28.))
-            .px(px(10.))
-            .rounded(px(6.))
-            .flex()
-            .items_center()
-            .gap(px(5.))
-            .bg(theme.hover())
-            .text_size(px(12.))
-            .text_color(theme.text())
-            .cursor_pointer()
-            .hover(|s| s.bg(theme.hover_strong()))
-            .child(label.to_string())
-            .on_click(cx.listener(move |this, _event: &gpui::ClickEvent, window, cx| {
-                on_click(this, window, cx);
-            }))
+            .flex_none().flex().items_center().justify_center()
+            .cursor_pointer();
+        let button = if toggle {
+            button.w(px(34.)).h(px(20.)).px(px(3.)).rounded_full()
+                .justify_between()
+                .bg(if enabled { theme.accent() } else { theme.hover_strong() })
+                .child(div().size(px(14.)).rounded_full()
+                    .bg(if enabled { theme.accent_contrast() } else { theme.text_2() })
+                    .when(enabled, |el| el.ml(px(14.))))
+        } else {
+            button.h(px(28.)).px(px(10.)).rounded(px(6.))
+                .bg(theme.hover()).text_size(px(12.)).text_color(theme.text())
+                .hover(|s| s.bg(theme.hover_strong())).child(label.to_string())
+        };
+        button.on_click(cx.listener(move |this, _event: &gpui::ClickEvent, window, cx| {
+            on_click(this, window, cx);
+        }))
     }
 
     pub(super) fn theme_button(
@@ -262,11 +268,6 @@ impl InkwellShell {
                     "serif" => "Serif",
                     _ => "Mono",
                 };
-                let mode_label = match self.data.settings.editorMode.as_str() {
-                    "split" => "Split",
-                    "preview" => "Preview",
-                    _ => "Edit",
-                };
                 let default_label = match self.data.settings.defaultStatus.as_str() {
                     "active" => "Active",
                     "onHold" => "On Hold",
@@ -282,7 +283,26 @@ impl InkwellShell {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.))
+                    .gap(px(8.))
+                    .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text()).child("Default view"))
+                    .child(div().text_size(px(12.)).text_color(theme.text_3()).child("Choose how the editor opens. Switch views any time from the editor header."))
+                    .child(div().flex().gap(px(8.)).children(
+                        [("edit", "Editor", "Markdown only"), ("split", "Side-by-side", "Editor + preview"), ("preview", "Preview", "Rendered only")]
+                            .into_iter().map(|(mode, label, detail)| {
+                                let active = self.data.settings.editorMode == mode;
+                                div().id(SharedString::from(format!("default-view-{mode}"))).flex_1().min_w(px(0.)).px(px(12.)).py(px(12.))
+                                    .rounded(px(8.)).border_1().border_color(if active { theme.accent() } else { theme.border() })
+                                    .bg(if active { theme.accent_soft() } else { theme.code() }).cursor_pointer()
+                                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text()).child(label))
+                                    .child(div().text_size(px(11.)).text_color(theme.text_3()).child(detail))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.data.settings.editorMode = mode.to_string();
+                                        this.persist();
+                                        cx.notify();
+                                    }))
+                            })
+                    ))
+                    .child(div().pt(px(12.)).text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text()).child("Editor"))
                     .child(self.setting_row(
                         theme,
                         "Editor font",
@@ -432,28 +452,6 @@ impl InkwellShell {
                             },
                             |this, window, cx| {
                                 this.toggle_setting_flag("spellcheck", window, cx)
-                            },
-                            cx,
-                        )
-                        .into_any_element(),
-                    ))
-                    .child(self.setting_row(
-                        theme,
-                        "Default view",
-                        self.setting_button(
-                            theme,
-                            mode_label,
-                            |this, _window, cx| {
-                                let mode = if this.data.settings.editorMode == "split" {
-                                    "edit"
-                                } else if this.data.settings.editorMode == "preview" {
-                                    "split"
-                                } else {
-                                    "preview"
-                                };
-                                this.data.settings.editorMode = mode.to_string();
-                                this.persist();
-                                cx.notify();
                             },
                             cx,
                         )
@@ -719,148 +717,50 @@ impl InkwellShell {
         let mut tab_buttons: Vec<AnyElement> = Vec::new();
         for tab in tabs {
             let active = self.settings_tab == tab;
-            let id = tab.label();
-            tab_buttons.push(
-                div()
-                    .id(SharedString::from(format!("settings-tab-{id}")))
-                    .w_full()
-                    .px(px(10.))
-                    .py(px(8.))
-                    .rounded(px(6.))
-                    .text_size(px(12.5))
-                    .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-                    .text_color(if active { theme.text() } else { theme.text_2() })
-                    .bg(if active { theme.active_neutral() } else { rgba(0x00000000) })
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme.hover()))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .w(px(2.))
-                                    .h(px(14.))
-                                    .rounded(px(1.))
-                                    .bg(if active {
-                                        theme.accent()
-                                    } else {
-                                        rgba(0x00000000)
-                                    }),
-                            )
-                            .child(tab.label()),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_settings_tab(tab, cx);
-                    }))
-                    .into_any_element(),
-            );
+            let icon = match tab {
+                SettingsTab::General => LucideIcon::SlidersHorizontal,
+                SettingsTab::Appearance => LucideIcon::Palette,
+                SettingsTab::Editing => LucideIcon::SquarePen,
+                SettingsTab::Keymap => LucideIcon::Command,
+                SettingsTab::Data => LucideIcon::Database,
+                SettingsTab::About => LucideIcon::Info,
+            };
+            tab_buttons.push(div().id(SharedString::from(format!("settings-tab-{}", tab.label())))
+                .h(px(34.)).px(px(10.)).rounded(px(7.)).flex().items_center().gap(px(9.))
+                .text_size(px(13.)).text_color(if active { theme.text() } else { theme.text_2() })
+                .bg(if active { theme.accent_soft() } else { rgba(0x00000000) })
+                .cursor_pointer().hover(|s| s.bg(theme.hover()))
+                .child(icon_color(icon, 16., if active { theme.accent_text() } else { theme.text_3() }))
+                .child(div().flex_1().child(tab.label()))
+                .when(active, |el| el.child(icon_color(LucideIcon::ChevronRight, 13., theme.text_3())))
+                .on_click(cx.listener(move |this, _, _, cx| this.set_settings_tab(tab, cx)))
+                .into_any_element());
         }
         let content = self.render_settings_content(self.settings_tab, &theme, window, cx);
-        let page_title = self.settings_tab.label();
-        div()
-            .absolute()
-            .top(px(0.))
-            .left(px(0.))
-            .w_full()
-            .h_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(px(24.))
-            .bg(rgba(0x00000080))
-            .occlude()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_settings(cx)))
-            .child(
-                div()
-                    .id("settings-card")
-                    .w(px(760.))
-                    .max_w_full()
-                    .h(px(560.))
-                    .max_h_full()
-                    .flex()
-                    .flex_col()
-                    .bg(theme.elevated())
-                    .border_1()
-                    .border_color(theme.border())
-                    .shadow_lg()
-                    .rounded(px(14.))
-                    .overflow_hidden()
-                    .track_focus(&self.settings_focus)
-                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                        match event.keystroke.key.as_str() {
-                            "escape" => this.close_settings(cx),
-                            "up" | "left" => this.cycle_settings_tab(-1, cx),
-                            "down" | "right" => this.cycle_settings_tab(1, cx),
-                            _ => {}
-                        }
-                    }))
-                    .child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .px(px(20.))
-                            .py(px(14.))
-                            .border_b_1()
-                            .border_color(theme.border_subtle())
-                            .child(
-                                div()
-                                    .text_size(px(16.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.text())
-                                    .child(page_title),
-                            )
-                            .child(
-                                div()
-                                    .id("settings-close")
-                                    .size(px(26.))
-                                    .rounded(px(6.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_color(theme.text_3())
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
-                                    .child(icon_color(LucideIcon::X, 15., theme.text_3()))
-                                    .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_h(px(0.))
-                            .child(
-                                div()
-                                    .id("settings-tabs")
-                                    .flex_none()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(2.))
-                                    .w(px(190.))
-                                    .h_full()
-                                    .px(px(10.))
-                                    .py(px(12.))
-                                    .overflow_y_scroll()
-                                    .track_scroll(&self.settings_scroll)
-                                    .children(tab_buttons),
-                            )
-                            .child(
-                                div()
-                                    .id("settings-content")
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .h_full()
-                                    .overflow_y_scroll()
-                                    .px(px(24.))
-                                    .py(px(16.))
-                                    .child(content),
-                            ),
-                    ),
-            )
+        div().absolute().top(px(0.)).left(px(0.)).size_full().occlude()
+            .flex().bg(theme.editor()).track_focus(&self.settings_focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" { this.close_settings(cx); }
+            }))
+            .child(div().w(px(232.)).flex_none().h_full().bg(theme.sidebar())
+                .flex().flex_col().px(px(10.)).pt(px(44.)).pb(px(14.)).gap(px(4.))
+                .child(div().px(px(10.)).pb(px(16.)).text_size(px(19.))
+                    .font_weight(FontWeight::BOLD).text_color(theme.text()).child("Preferences"))
+                .child(div().id("settings-navigation").flex_1().min_h(px(0.)).overflow_y_scroll().flex().flex_col()
+                    .gap(px(3.)).children(tab_buttons))
+                .child(div().border_t_1().border_color(theme.border_subtle()).pt(px(10.))
+                    .px(px(8.)).text_size(px(11.)).text_color(theme.text_3()).child("esc  closes preferences")))
+            .child(div().flex_1().min_w(px(0.)).h_full().flex().flex_col()
+                .child(div().flex_none().h(px(46.)).px(px(20.)).flex().items_center().justify_between()
+                    .border_b_1().border_color(theme.border_subtle())
+                    .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text()).child(self.settings_tab.label()))
+                    .child(div().id("settings-close").size(px(28.)).rounded(px(6.)).flex().items_center()
+                        .justify_center().cursor_pointer().hover(|s| s.bg(theme.hover()))
+                        .child(icon_color(LucideIcon::X, 16., theme.text_2()))
+                        .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx)))))
+                .child(div().id("settings-content").flex_1().min_h(px(0.)).overflow_y_scroll()
+                    .track_scroll(&self.settings_scroll)
+                    .child(div().w_full().max_w(px(760.)).mx_auto().px(px(24.)).py(px(24.)).child(content))))
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {

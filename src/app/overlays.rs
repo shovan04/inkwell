@@ -57,8 +57,19 @@ impl InkwellShell {
             } else {
                 rgba(0x00000000)
             };
+            let group = match item.hint.as_str() {
+                "view" => "Views",
+                "notebook" => "Notebooks",
+                "tag" => "Tags",
+                _ => "Notes",
+            };
+            let show_group = i.checked_sub(1).map(|j| items[j].hint.as_str()) != Some(item.hint.as_str());
             list = list.child(
-                div()
+                div().flex().flex_col()
+                    .when(show_group, |el| el.child(div().px(px(10.)).pt(px(10.)).pb(px(4.))
+                        .text_size(px(10.)).font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text_3()).child(group)))
+                    .child(div()
                     .id(("palette-item", i))
                     .h(px(42.))
                     .px_3()
@@ -90,7 +101,7 @@ impl InkwellShell {
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.activate_item(i, window, cx);
-                    })),
+                    }))),
             );
         }
         // Search row: fixed above the scrollable results.
@@ -140,8 +151,11 @@ impl InkwellShell {
         // Keyboard hints footer.
         let hints = div()
             .flex_none()
-            .px(px(10.))
-            .py(px(6.))
+            .border_t_1()
+            .border_color(theme.border_subtle())
+            .bg(theme.list())
+            .px(px(14.))
+            .py(px(10.))
             .text_size(px(11.))
             .text_color(theme.text_3())
             .child("↑↓ navigate · Enter select · Esc close · type to filter");

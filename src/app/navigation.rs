@@ -247,6 +247,9 @@ impl InkwellShell {
         self.search.clear();
         self.search_global = matches!(self.view, View::All);
         if matches!(self.view, View::Templates) {
+            if self.template_selected_key.is_none() {
+                self.template_selected_key = self.template_entries().first().map(|entry| entry.key.clone());
+            }
             self.selected_note_id = None;
             self.selected_ids.clear();
             self.load_note(None, window, cx);

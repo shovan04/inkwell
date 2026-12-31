@@ -269,6 +269,10 @@ impl InkwellShell {
             trashedFromBookId: None,
         };
         self.data.notes.push(note);
+        self.view = View::Templates;
+        self.selected_ids = vec![id.clone()];
+        self.selected_note_id = Some(id.clone());
+        self.load_note(Some(id), window, cx);
         self.persist();
         self.push_toast(
             format!("Forked “{}” as a custom template", entry.name),
