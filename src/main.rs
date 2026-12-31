@@ -243,6 +243,86 @@ fn format_datetime(ts: i64) -> String {
     )
 }
 
+fn safe_filename(title: &str, ext: &str) -> String {
+    let trimmed = title.trim();
+    let cleaned: String = if trimmed.is_empty() {
+        "Untitled".to_string()
+    } else {
+        trimmed
+            .chars()
+            .map(|c| {
+                if c.is_whitespace() {
+                    ' '
+                } else if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect()
+    };
+    let cleaned: String = cleaned
+        .chars()
+        .take(80)
+        .collect::<String>()
+        .trim_end_matches('.')
+        .trim()
+        .to_string();
+    if cleaned.is_empty() {
+        format!("Untitled.{ext}")
+    } else {
+        format!("{cleaned}.{ext}")
+    }
+}
+
+fn rgba_hex(color: Rgba) -> String {
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        (color.r.clamp(0.0, 1.0) * 255.0) as u8,
+        (color.g.clamp(0.0, 1.0) * 255.0) as u8,
+        (color.b.clamp(0.0, 1.0) * 255.0) as u8
+    )
+}
+
+fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn split_frontmatter(text: &str) -> (Option<String>, String) {
+    let (marker, rest) = if let Some(r) = text.strip_prefix("---\r\n") {
+        ("\r\n", r)
+    } else if let Some(r) = text.strip_prefix("---\n") {
+        ("\n", r)
+    } else {
+        return (None, text.to_string());
+    };
+    if let Some(pos) = rest.find(marker) {
+        let fm = &rest[..pos];
+        let body = &rest[pos + marker.len()..];
+        let title = fm
+            .lines()
+            .find_map(|line| line.strip_prefix("title:"))
+            .map(|t| t.trim().to_string());
+        (title, body.to_string())
+    } else {
+        (None, text.to_string())
+    }
+}
+
+fn first_h1(body: &str) -> Option<String> {
+    body.lines().find_map(|line| {
+        let trimmed = line.trim();
+        trimmed
+            .strip_prefix("# ")
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+    })
+}
+
 fn format_iso(ts: i64) -> String {
     let secs = ts.div_euclid(1000);
     let days = secs.div_euclid(86_400);
@@ -404,6 +484,8 @@ enum MenuAction {
     RemoveTagFromNote { note_id: String, tag_id: String },
     CopyNoteLink(String),
     CopyNoteMarkdown(String),
+    ExportNoteMarkdown(String),
+    ExportNoteHtml(String),
     ToggleDistractionFree,
     ToggleBookCollapsed(String),
     EmptyTrash,
@@ -3388,11 +3470,15 @@ impl InkwellShell {
                         LucideIcon::FolderInput,
                         false,
                         &theme,
-                        Box::new(move |_this, _window, cx| {
-                            // Move dialog lands in a later slice; selecting the first
-                            // notebook is a safe no-op placeholder until then.
-                            let _ = &ids_move;
-                            cx.notify();
+                        Box::new(move |this, window, cx| {
+                            this.open_dialog(
+                                DialogState::MoveNotes {
+                                    ids: ids_move.clone(),
+                                    mode: MoveMode::Move,
+                                },
+                                window,
+                                cx,
+                            );
                         }),
                         cx,
                     ),
@@ -7376,6 +7462,8 @@ impl InkwellShell {
                     self.copy_text_to_clipboard(markdown, "Note copied as Markdown", cx);
                 }
             }
+            MenuAction::ExportNoteMarkdown(id) => self.export_note(&id, true, cx),
+            MenuAction::ExportNoteHtml(id) => self.export_note(&id, false, cx),
             MenuAction::ToggleDistractionFree => {
                 self.toggle_distraction_free(&ToggleDistractionFree, window, cx);
             }
@@ -7808,6 +7896,18 @@ impl InkwellShell {
                 MenuAction::CopyNoteMarkdown(note_id.to_string()),
                 false,
             ));
+            entries.push(menu_entry(
+                "Export as Markdown…",
+                Some(LucideIcon::FileDown),
+                MenuAction::ExportNoteMarkdown(note_id.to_string()),
+                false,
+            ));
+            entries.push(menu_entry(
+                "Export as HTML…",
+                Some(LucideIcon::FileDown),
+                MenuAction::ExportNoteHtml(note_id.to_string()),
+                false,
+            ));
             entries.push(menu_separator());
             entries.push(menu_entry(
                 if count == 1 {
@@ -7975,6 +8075,18 @@ impl InkwellShell {
                 "Copy as Markdown",
                 Some(LucideIcon::ClipboardCopy),
                 MenuAction::CopyNoteMarkdown(note_id.to_string()),
+                false,
+            ),
+            menu_entry(
+                "Export as Markdown…",
+                Some(LucideIcon::FileDown),
+                MenuAction::ExportNoteMarkdown(note_id.to_string()),
+                false,
+            ),
+            menu_entry(
+                "Export as HTML…",
+                Some(LucideIcon::FileDown),
+                MenuAction::ExportNoteHtml(note_id.to_string()),
                 false,
             ),
             menu_separator(),
@@ -8737,13 +8849,16 @@ impl InkwellShell {
         serde_json::from_value(data).map_err(|e| e.to_string())
     }
 
-    fn export_backup(&mut self, _cx: &mut Context<Self>) -> Result<String, String> {
-        let path = crate::persist::data_path();
-        let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    fn export_backup(&mut self, _cx: &mut Context<Self>) -> Result<Option<String>, String> {
         let days = now_ms().div_euclid(86_400_000);
         let (y, m, d) = civil_from_days(days);
         let filename = format!("inkwell-backup-{y:04}-{m:02}-{d:02}.json");
-        let full = dir.join(filename);
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name(&filename)
+            .save_file()
+        else {
+            return Ok(None);
+        };
         let payload = serde_json::json!({
             "version": 1,
             "app": "inkwell",
@@ -8751,17 +8866,22 @@ impl InkwellShell {
             "data": self.data,
         });
         let text = serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?;
-        std::fs::write(&full, text).map_err(|e| e.to_string())?;
-        Ok(full.display().to_string())
+        std::fs::write(&path, text).map_err(|e| e.to_string())?;
+        Ok(Some(path.display().to_string()))
     }
 
-    fn import_auto_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let path = crate::persist::backup_path();
+    fn import_backup_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Inkwell backup", &["json"])
+            .pick_file()
+        else {
+            return;
+        };
         let text = match std::fs::read_to_string(&path) {
             Ok(text) => text,
-            Err(_) => {
+            Err(err) => {
                 self.push_toast(
-                    "No backup file found next to data.json".to_string(),
+                    format!("Could not read backup: {err}"),
                     ToastKind::Error,
                     cx,
                 );
@@ -8786,6 +8906,142 @@ impl InkwellShell {
                     cx,
                 );
             }
+        }
+    }
+
+    fn export_note(&mut self, note_id: &str, markdown: bool, cx: &mut Context<Self>) {
+        let Some(note) = self.note_by_id(note_id) else {
+            return;
+        };
+        let (content, ext, label) = if markdown {
+            (self.note_to_markdown_text(&note), "md", "Markdown")
+        } else {
+            (self.note_to_html(&note), "html", "HTML")
+        };
+        let default_name = safe_filename(&note.title, ext);
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name(&default_name)
+            .save_file()
+        else {
+            return;
+        };
+        match std::fs::write(&path, &content) {
+            Ok(_) => {
+                self.push_toast(format!("Exported as {label}"), ToastKind::Success, cx)
+            }
+            Err(err) => self.push_toast(format!("Export failed: {err}"), ToastKind::Error, cx),
+        }
+    }
+
+    fn note_to_html(&self, note: &Note) -> String {
+        let mut body = String::new();
+        pulldown_cmark::html::push_html(&mut body, pulldown_cmark::Parser::new(&note.body));
+        let theme = self.current_theme();
+        let title = if note.title.trim().is_empty() {
+            "Untitled"
+        } else {
+            note.title.trim()
+        };
+        format!(
+            "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>{}</title>\n<style>\n  body {{ font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif; color: {}; background: {}; max-width: 780px; margin: 40px auto; padding: 0 24px 80px; line-height: 1.7; }}\n  h1,h2,h3,h4,h5,h6 {{ color: {}; line-height: 1.3; }}\n  code {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 90%; background: {}; padding: 2px 5px; border-radius: 4px; }}\n  pre {{ background: {}; padding: 14px 16px; border-radius: 8px; overflow: auto; }}\n  pre code {{ background: none; padding: 0; }}\n  blockquote {{ border-left: 3px solid {}; margin: 0; padding-left: 14px; color: {}; }}\n  table {{ border-collapse: collapse; width: 100%; }}\n  th,td {{ border: 1px solid {}; padding: 6px 10px; text-align: left; }}\n</style>\n</head>\n<body>\n<h1>{}</h1>\n{}\n</body>\n</html>\n",
+            html_escape(title),
+            rgba_hex(theme.text()),
+            rgba_hex(theme.editor()),
+            rgba_hex(theme.text()),
+            rgba_hex(theme.code()),
+            rgba_hex(theme.code()),
+            rgba_hex(theme.accent()),
+            rgba_hex(theme.text_2()),
+            rgba_hex(theme.border_subtle()),
+            html_escape(title),
+            body
+        )
+    }
+
+    fn import_markdown_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = rfd::FileDialog::new()
+            .add_filter("Markdown", &["md"])
+            .pick_files();
+        let Some(paths) = paths else {
+            return;
+        };
+        if paths.is_empty() {
+            return;
+        }
+        let candidate = self.data.settings.lastBookId.clone();
+        let book_id = if self
+            .data
+            .notebooks
+            .iter()
+            .any(|b| b.id.as_str() == candidate.as_str())
+        {
+            candidate
+        } else {
+            self.data
+                .notebooks
+                .first()
+                .map(|b| b.id.clone())
+                .unwrap_or_default()
+        };
+        let mut created = 0usize;
+        for path in paths {
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let (fm_title, body) = split_frontmatter(&text);
+            let fallback = std::path::Path::new(&path)
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Untitled".to_string());
+            let title = fm_title.or_else(|| first_h1(&body)).unwrap_or(fallback);
+            let ts = now_ms();
+            let mut id = format!("note-{ts:x}");
+            let mut n = 1;
+            while self.data.notes.iter().any(|x| x.id == id) {
+                id = format!("note-{ts:x}-{n}");
+                n += 1;
+            }
+            self.data.notes.push(Note {
+                id,
+                title: title.trim().to_string(),
+                body,
+                bookId: book_id.clone(),
+                tags: Vec::new(),
+                status: self.data.settings.defaultStatus.clone(),
+                pinned: false,
+                createdAt: ts,
+                updatedAt: ts,
+                deletedAt: None,
+                isTemplate: false,
+                trashedFromBookId: None,
+            });
+            created += 1;
+        }
+        if created > 0 {
+            self.data.settings.lastBookId = book_id.clone();
+            self.view = View::Notebook(book_id.clone());
+            self.search.clear();
+            self.search_global = true;
+            if let Some(first) = self
+                .data
+                .notes
+                .iter()
+                .rev()
+                .find(|n| n.bookId == book_id && n.deletedAt.is_none())
+                .map(|n| n.id.clone())
+            {
+                self.select_note(Some(first), window, cx);
+            }
+            self.persist();
+            self.push_toast(
+                if created == 1 {
+                    "Imported 1 note".to_string()
+                } else {
+                    format!("Imported {created} notes")
+                },
+                ToastKind::Success,
+                cx,
+            );
         }
     }
 
@@ -9367,9 +9623,12 @@ impl InkwellShell {
                             "Export Backup…",
                             |this, _window, cx| {
                                 match this.export_backup(cx) {
-                                    Ok(path) => {
-                                        this.push_toast(format!("Backup exported: {path}"), ToastKind::Success, cx)
-                                    }
+                                    Ok(Some(path)) => this.push_toast(
+                                        format!("Backup exported: {path}"),
+                                        ToastKind::Success,
+                                        cx,
+                                    ),
+                                    Ok(None) => {}
                                     Err(err) => this.push_toast(
                                         format!("Export failed: {err}"),
                                         ToastKind::Error,
@@ -9387,7 +9646,18 @@ impl InkwellShell {
                         self.setting_button(
                             theme,
                             "Import Backup…",
-                            |this, window, cx| this.import_auto_backup(window, cx),
+                            |this, window, cx| this.import_backup_dialog(window, cx),
+                            cx,
+                        )
+                        .into_any_element(),
+                    ))
+                    .child(self.setting_row(
+                        theme,
+                        "Import Markdown",
+                        self.setting_button(
+                            theme,
+                            "Import Markdown files…",
+                            |this, window, cx| this.import_markdown_files(window, cx),
                             cx,
                         )
                         .into_any_element(),
