@@ -6,6 +6,7 @@ mod highlight;
 mod persist;
 mod preview;
 mod search;
+mod templates;
 mod theme;
 
 use std::collections::{HashMap, HashSet};
@@ -365,6 +366,7 @@ enum MenuAction {
     RenameTag(String),
     DeleteTag(String),
     NewTag,
+    TemplatePicker,
 }
 
 #[derive(Debug, Clone)]
@@ -821,6 +823,9 @@ struct InkwellShell {
     settings_open: bool,
     settings_tab: SettingsTab,
     settings_focus: FocusHandle,
+    template_picker_open: bool,
+    template_picker_active: usize,
+    template_picker_focus: FocusHandle,
     editor_mode: EditorMode,
     distraction_free: bool,
     title_editor: Entity<TextEditor>,
@@ -844,6 +849,7 @@ impl InkwellShell {
         let tag_popover_focus = cx.focus_handle();
         let menu_focus = cx.focus_handle();
         let settings_focus = cx.focus_handle();
+        let template_picker_focus = cx.focus_handle();
         let theme = theme::find(&data.settings.themeId)
             .or_else(|| theme::find("midnight"))
             .unwrap();
@@ -922,6 +928,9 @@ impl InkwellShell {
             settings_open: false,
             settings_tab: SettingsTab::General,
             settings_focus,
+            template_picker_open: false,
+            template_picker_active: 0,
+            template_picker_focus,
             palette_open: false,
             palette_query: String::new(),
             palette_selected: 0,
@@ -1881,6 +1890,13 @@ impl InkwellShell {
         self.view = view;
         self.search.clear();
         self.search_global = matches!(self.view, View::All);
+        if matches!(self.view, View::Templates) {
+            self.selected_note_id = None;
+            self.selected_ids.clear();
+            self.load_note(None, window, cx);
+            cx.notify();
+            return;
+        }
         let list = self.visible_notes();
         let keep = self
             .selected_note_id
@@ -2766,11 +2782,159 @@ impl InkwellShell {
             )
     }
 
+    fn render_templates_list(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.current_theme();
+        let entries = self.template_entries();
+        let query = self.search.trim().to_lowercase();
+        let filtered: Vec<&templates::TemplateEntry> = entries
+            .iter()
+            .filter(|entry| {
+                query.is_empty()
+                    || entry.name.to_lowercase().contains(&query)
+                    || entry.description.to_lowercase().contains(&query)
+                    || entry.tags.iter().any(|tag| tag.to_lowercase().contains(&query))
+            })
+            .collect();
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if filtered.is_empty() {
+            rows.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.))
+                    .pt(px(48.))
+                    .px(px(22.))
+                    .text_center()
+                    .text_size(px(12.5))
+                    .text_color(theme.text_3())
+                    .child(lucide(LucideIcon::LayoutTemplate).size(px(22.)))
+                    .child(if query.is_empty() {
+                        "No templates yet — open a note’s menu and choose “Use Template…” to build one."
+                    } else {
+                        "No templates match your search."
+                    })
+                    .into_any_element(),
+            );
+        }
+        for entry in &filtered {
+            let key = entry.key.clone();
+            let name = entry.name.clone();
+            let description = entry.description.clone();
+            let meta = format!(
+                "{} · {} · {}",
+                entry.category,
+                status_label(&entry.status),
+                entry.tags.join(", ")
+            );
+            rows.push(
+                div()
+                    .id(SharedString::from(format!("template-card-{}", entry.key)))
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .px(px(10.))
+                    .py(px(10.))
+                    .rounded(px(8.))
+                    .hover(|s| s.bg(theme.hover()))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.create_note_from_template_key(&key, window, cx);
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text())
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(theme.text_3())
+                            .child(meta),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .line_height(relative(1.45))
+                            .text_color(theme.text_2())
+                            .child(if description.chars().count() > 160 {
+                                format!("{}…", description.chars().take(160).collect::<String>())
+                            } else {
+                                description
+                            }),
+                    )
+                    .into_any_element(),
+            );
+        }
+        div()
+            .w(px(318.))
+            .h_full()
+            .flex_shrink_0()
+            .bg(theme.list())
+            .border_r_1()
+            .border_color(theme.border_subtle())
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .h(px(46.))
+                    .px(px(14.))
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.text())
+                            .child("Templates"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(theme.text_3())
+                            .child(format!("{} templates", filtered.len())),
+                    ),
+            )
+            .child(
+                div()
+                    .id("template-list-scroll")
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .px(px(8.))
+                    .py(px(8.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .children(rows),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .h(px(30.))
+                    .flex()
+                    .items_center()
+                    .px(px(14.))
+                    .border_t_1()
+                    .border_color(theme.border_subtle())
+                    .text_size(px(11.))
+                    .text_color(theme.text_3())
+                    .child("Click a template to create a note from it"),
+            )
+            .into_any_element()
+    }
+
     fn render_list(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl gpui::IntoElement {
+    ) -> AnyElement {
+        if matches!(self.view, View::Templates) {
+            return self.render_templates_list(cx);
+        }
         let theme = self.current_theme();
         let notes = self.visible_notes();
         let count = notes.len();
@@ -3239,7 +3403,7 @@ impl InkwellShell {
                 ),
         );
 
-        panel
+        panel.into_any_element()
     }
 
     fn list_action_button(
@@ -7128,6 +7292,7 @@ impl InkwellShell {
             MenuAction::RenameTag(id) => self.open_dialog(DialogState::RenameTag { id }, window, cx),
             MenuAction::DeleteTag(id) => self.open_dialog(DialogState::DeleteTag { id }, window, cx),
             MenuAction::NewTag => self.open_dialog(DialogState::NewTag, window, cx),
+            MenuAction::TemplatePicker => self.open_template_picker(window, cx),
         }
     }
 
@@ -7510,6 +7675,13 @@ impl InkwellShell {
             ));
             entries.push(menu_separator());
             entries.push(menu_entry(
+                "Use Template…",
+                Some(LucideIcon::FileText),
+                MenuAction::TemplatePicker,
+                false,
+            ));
+            entries.push(menu_separator());
+            entries.push(menu_entry(
                 "Copy Note Link",
                 Some(LucideIcon::Link2),
                 MenuAction::CopyNoteLink(note_id.to_string()),
@@ -7672,6 +7844,13 @@ impl InkwellShell {
             ),
             menu_separator(),
             menu_entry(
+                "Use Template…",
+                Some(LucideIcon::FileText),
+                MenuAction::TemplatePicker,
+                false,
+            ),
+            menu_separator(),
+            menu_entry(
                 "Copy Note Link",
                 Some(LucideIcon::Link2),
                 MenuAction::CopyNoteLink(note_id.to_string()),
@@ -7778,6 +7957,326 @@ impl InkwellShell {
             false,
         ));
         self.open_menu(entries, position, window, cx);
+    }
+
+    fn template_entries(&self) -> Vec<templates::TemplateEntry> {
+        templates::list_all_templates(&self.data.notes, &self.data.tags)
+    }
+
+    fn ensure_tag(&mut self, name: &str) -> String {
+        let clean = clean_tag_name(name);
+        if let Some(tag) = self
+            .data
+            .tags
+            .iter()
+            .find(|t| t.name.eq_ignore_ascii_case(&clean))
+        {
+            return tag.id.clone();
+        }
+        let id = self.new_tag_id();
+        let color = TAG_COLORS[self.data.tags.len() % TAG_COLORS.len()].1.to_string();
+        self.data.tags.push(data::Tag {
+            id: id.clone(),
+            name: clean,
+            color,
+        });
+        id
+    }
+
+    fn create_note_from_template_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let entries = self.template_entries();
+        let Some(entry) = entries.iter().find(|e| e.key == key).cloned() else {
+            return;
+        };
+        let ts = now_ms();
+        let title_source = if entry.new_title.trim().is_empty() {
+            entry.name.clone()
+        } else {
+            entry.new_title.clone()
+        };
+        let title = templates::render_template_text(&title_source, ts);
+        let body = templates::process_template_text(&entry.body, Some(&title), ts);
+        let candidate = match &self.view {
+            View::Notebook(id) => id.clone(),
+            _ => self.data.settings.lastBookId.clone(),
+        };
+        let book_id = if self
+            .data
+            .notebooks
+            .iter()
+            .any(|b| b.id.as_str() == candidate.as_str())
+        {
+            candidate
+        } else {
+            self.data
+                .notebooks
+                .first()
+                .map(|b| b.id.clone())
+                .unwrap_or_default()
+        };
+        let mut tag_ids = Vec::new();
+        for name in &entry.tags {
+            tag_ids.push(self.ensure_tag(name));
+        }
+        let mut id = format!("note-{ts:x}");
+        let mut n = 1;
+        while self.data.notes.iter().any(|x| x.id == id) {
+            id = format!("note-{ts:x}-{n}");
+            n += 1;
+        }
+        let note = Note {
+            id: id.clone(),
+            title: title.trim().to_string(),
+            body,
+            bookId: book_id.clone(),
+            tags: tag_ids,
+            status: entry.status.clone(),
+            pinned: false,
+            createdAt: ts,
+            updatedAt: ts,
+            deletedAt: None,
+            isTemplate: false,
+            trashedFromBookId: None,
+        };
+        let created_title = note.title.clone();
+        self.data.notes.push(note);
+        self.data.settings.lastBookId = book_id.clone();
+        self.view = View::Notebook(book_id);
+        self.search.clear();
+        self.search_global = true;
+        self.select_note(Some(id), window, cx);
+        self.persist();
+        self.push_toast(
+            format!("Created “{created_title}”"),
+            ToastKind::Success,
+            cx,
+        );
+    }
+
+    fn open_template_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.template_picker_open = true;
+        self.template_picker_active = 0;
+        self.menu = None;
+        window.focus(&self.template_picker_focus, cx);
+        cx.notify();
+    }
+
+    fn close_template_picker(&mut self, cx: &mut Context<Self>) {
+        self.template_picker_open = false;
+        cx.notify();
+    }
+
+    fn template_picker_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let entries = self.template_entries();
+        match event.keystroke.key.as_str() {
+            "escape" => self.close_template_picker(cx),
+            "enter" => {
+                if let Some(entry) = entries
+                    .get(self.template_picker_active.min(entries.len().saturating_sub(1)))
+                {
+                    let key = entry.key.clone();
+                    self.close_template_picker(cx);
+                    self.create_note_from_template_key(&key, window, cx);
+                }
+            }
+            "arrow_down" | "down" => {
+                if !entries.is_empty() {
+                    self.template_picker_active =
+                        (self.template_picker_active + 1) % entries.len();
+                    cx.notify();
+                }
+            }
+            "arrow_up" | "up" => {
+                if !entries.is_empty() {
+                    self.template_picker_active =
+                        (self.template_picker_active + entries.len() - 1) % entries.len();
+                    cx.notify();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn render_template_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.template_picker_open {
+            return div();
+        }
+        let theme = self.current_theme();
+        let entries = self.template_entries();
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut last_category = String::new();
+        for (index, entry) in entries.iter().enumerate() {
+            if entry.category != last_category {
+                rows.push(
+                    div()
+                        .w_full()
+                        .px(px(6.))
+                        .py(px(10.))
+                        .text_size(px(10.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text_3())
+                        .child(entry.category.to_uppercase())
+                        .into_any_element(),
+                );
+                last_category = entry.category.clone();
+            }
+            let active = index == self.template_picker_active;
+            let key = entry.key.clone();
+            let name = entry.name.clone();
+            let description = entry.description.clone();
+            let meta = format!(
+                "{} · {} · {}",
+                entry.category,
+                status_label(&entry.status),
+                entry.tags.join(", ")
+            );
+            rows.push(
+                div()
+                    .id(SharedString::from(format!("template-picker-row-{index}")))
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .px(px(10.))
+                    .py(px(8.))
+                    .rounded(px(7.))
+                    .bg(if active {
+                        theme.accent_soft()
+                    } else {
+                        rgba(0x00000000)
+                    })
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme.hover()))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.close_template_picker(cx);
+                        this.create_note_from_template_key(&key, window, cx);
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text())
+                                    .child(name),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(theme.accent_text())
+                                    .child(if entry.kind == "custom" { "Custom" } else { "Built-in" }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(theme.text_3())
+                            .child(meta),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .line_height(relative(1.4))
+                            .text_color(theme.text_2())
+                            .child(
+                                if description.chars().count() > 180 {
+                                    format!("{}…", description.chars().take(180).collect::<String>())
+                                } else {
+                                    description
+                                },
+                            ),
+                    )
+                    .into_any_element(),
+            );
+        }
+        div()
+            .absolute()
+            .top(px(0.))
+            .left(px(0.))
+            .w_full()
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(24.))
+            .bg(rgba(0x00000080))
+            .occlude()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_template_picker(cx)))
+            .child(
+                div()
+                    .id("template-picker-card")
+                    .w(px(560.))
+                    .max_w_full()
+                    .h(px(540.))
+                    .flex()
+                    .flex_col()
+                    .bg(theme.elevated())
+                    .border_1()
+                    .border_color(theme.border())
+                    .shadow_lg()
+                    .rounded(px(14.))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .px(px(20.))
+                            .py(px(14.))
+                            .border_b_1()
+                            .border_color(theme.border_subtle())
+                            .child(
+                                div()
+                                    .text_size(px(16.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text())
+                                    .child("Use Template"),
+                            )
+                            .child(
+                                div()
+                                    .id("template-picker-close")
+                                    .size(px(26.))
+                                    .rounded(px(6.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(theme.text_3())
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+                                    .child(lucide(LucideIcon::X).size(px(15.)))
+                                    .on_click(cx.listener(|this, _, _, cx| this.close_template_picker(cx))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("template-picker-list")
+                            .flex_1()
+                            .min_h(px(0.))
+                            .overflow_y_scroll()
+                            .px(px(8.))
+                            .py(px(6.))
+                            .track_focus(&self.template_picker_focus)
+                            .on_key_down(cx.listener(Self::template_picker_key_down))
+                            .children(rows),
+                    ),
+            )
     }
 
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -9128,6 +9627,9 @@ impl Render for InkwellShell {
         }
         if self.settings_open {
             root = root.child(self.render_settings(window, cx));
+        }
+        if self.template_picker_open {
+            root = root.child(self.render_template_picker(cx));
         }
         if self.dialog.is_some() {
             root = root.child(self.render_dialog(window, cx));
