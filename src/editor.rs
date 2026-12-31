@@ -1082,6 +1082,14 @@ impl TextEditor {
 
     // ---- Markdown formatting commands ----
 
+    /// Replaces the current selection (or inserts at the cursor) with `text`.
+    pub fn insert_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.config.read_only {
+            return;
+        }
+        self.insert_text_from_input(text, None, window, cx);
+    }
+
     pub fn apply_format(&mut self, kind: FormatKind, window: &mut Window, cx: &mut Context<Self>) {
         if self.config.read_only {
             return;

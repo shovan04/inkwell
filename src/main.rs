@@ -970,6 +970,10 @@ struct InkwellShell {
     template_picker_query: String,
     template_picker_target: Option<String>,
     workspace_id: Option<String>,
+    link_picker_open: bool,
+    link_picker_query: String,
+    link_picker_active: usize,
+    link_picker_focus: FocusHandle,
     history_past: Vec<String>,
     history_future: Vec<String>,
     editor_mode: EditorMode,
@@ -1096,6 +1100,7 @@ impl InkwellShell {
         let menu_focus = cx.focus_handle();
         let settings_focus = cx.focus_handle();
         let template_picker_focus = cx.focus_handle();
+        let link_picker_focus = cx.focus_handle();
         let theme = theme::find(&data.settings.themeId)
             .or_else(|| theme::find("midnight"))
             .unwrap();
@@ -1180,6 +1185,10 @@ impl InkwellShell {
             template_picker_query: String::new(),
             template_picker_target: None,
             workspace_id: None,
+            link_picker_open: false,
+            link_picker_query: String::new(),
+            link_picker_active: 0,
+            link_picker_focus,
             history_past: Vec::new(),
             history_future: Vec::new(),
             palette_open: false,
@@ -2139,6 +2148,7 @@ impl InkwellShell {
     }
 
     fn toggle_palette(&mut self, _: &TogglePalette, window: &mut Window, cx: &mut Context<Self>) {
+        self.link_picker_open = false;
         self.settings_open = false;
         if self.palette_open {
             self.close_palette(window, cx);
@@ -5137,7 +5147,7 @@ impl InkwellShell {
                     LucideIcon::Link,
                     15.,
                     theme,
-                    |this, window, cx| this.apply_format(FormatKind::Link, window, cx),
+                    |this, window, cx| this.open_link_picker(window, cx),
                     cx,
                 ),
             )
@@ -6085,6 +6095,7 @@ impl InkwellShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.link_picker_open = false;
         let (name, icon, color, target) = match &state {
             DialogState::NewNotebook { .. } => {
                 (String::new(), "notebook".to_string(), String::new(), String::new())
@@ -7777,6 +7788,7 @@ impl InkwellShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.link_picker_open = false;
         self.settings_open = false;
         self.menu = Some(AppMenu {
             x: position.x.into(),
@@ -9655,6 +9667,293 @@ impl InkwellShell {
             )
     }
 
+    fn filtered_link_notes(&self) -> Vec<Note> {
+        let query = self.link_picker_query.trim().to_lowercase();
+        self.data
+            .notes
+            .iter()
+            .filter(|n| n.deletedAt.is_none() && !n.isTemplate)
+            .filter(|n| {
+                query.is_empty()
+                    || n.title.to_lowercase().contains(&query)
+                    || n.body.to_lowercase().contains(&query)
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn open_link_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.link_picker_open = true;
+        self.link_picker_query.clear();
+        self.link_picker_active = 0;
+        self.menu = None;
+        window.focus(&self.link_picker_focus, cx);
+        cx.notify();
+    }
+
+    fn close_link_picker(&mut self, cx: &mut Context<Self>) {
+        self.link_picker_open = false;
+        cx.notify();
+    }
+
+    fn link_picker_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let notes = self.filtered_link_notes();
+        let ks = &event.keystroke;
+        match ks.key.as_str() {
+            "escape" => self.close_link_picker(cx),
+            "enter" => {
+                let Some(note) = notes
+                    .get(self.link_picker_active.min(notes.len().saturating_sub(1)))
+                else {
+                    return;
+                };
+                let id = note.id.clone();
+                self.close_link_picker(cx);
+                self.insert_note_link(&id, window, cx);
+            }
+            "backspace" => {
+                self.link_picker_query.pop();
+                self.link_picker_active = 0;
+                cx.notify();
+            }
+            "arrow_down" | "down" => {
+                if !notes.is_empty() {
+                    self.link_picker_active = (self.link_picker_active + 1) % notes.len();
+                    cx.notify();
+                }
+            }
+            "arrow_up" | "up" => {
+                if !notes.is_empty() {
+                    self.link_picker_active =
+                        (self.link_picker_active + notes.len() - 1) % notes.len();
+                    cx.notify();
+                }
+            }
+            _ => {
+                if ks.modifiers.platform || ks.modifiers.control || ks.modifiers.alt {
+                    return;
+                }
+                if let Some(text) = &ks.key_char {
+                    self.link_picker_query.push_str(text);
+                    self.link_picker_active = 0;
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    fn insert_note_link(&mut self, note_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(note) = self.note_by_id(note_id) else {
+            return;
+        };
+        let title = if note.title.trim().is_empty() {
+            "Untitled"
+        } else {
+            note.title.trim()
+        };
+        let text = format!("[[{title}]]");
+        self.body_editor
+            .update(cx, |ed, cx| ed.insert_text(&text, window, cx));
+        let focus = self.body_editor.read(cx).focus_handle_ref().clone();
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    fn render_link_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.link_picker_open {
+            return div();
+        }
+        let theme = self.current_theme();
+        let notes = self.filtered_link_notes();
+        let active = self.link_picker_active.min(notes.len().saturating_sub(1));
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (index, note) in notes.iter().enumerate() {
+            let is_active = index == active;
+            let id = note.id.clone();
+            let title = note.title.clone();
+            let book = self
+                .data
+                .notebooks
+                .iter()
+                .find(|b| b.id == note.bookId)
+                .map(|b| b.name.clone())
+                .unwrap_or_default();
+            rows.push(
+                div()
+                    .id(SharedString::from(format!("link-picker-row-{index}")))
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(10.))
+                    .py(px(7.))
+                    .rounded(px(7.))
+                    .bg(if is_active {
+                        theme.accent_soft()
+                    } else {
+                        rgba(0x00000000)
+                    })
+                    .hover(|s| s.bg(theme.hover()))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.close_link_picker(cx);
+                        this.insert_note_link(&id, window, cx);
+                    }))
+                    .child(
+                        lucide(LucideIcon::FileText)
+                            .size(px(14.))
+                            .text_color(theme.text_3()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(theme.text())
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(theme.text_3())
+                                    .child(book),
+                            ),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if notes.is_empty() {
+            rows.push(
+                div()
+                    .px(px(16.))
+                    .py(px(28.))
+                    .text_center()
+                    .text_size(px(12.))
+                    .text_color(theme.text_3())
+                    .child("No notes match")
+                    .into_any_element(),
+            );
+        }
+        div()
+            .absolute()
+            .top(px(0.))
+            .left(px(0.))
+            .w_full()
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(24.))
+            .bg(rgba(0x00000080))
+            .occlude()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_link_picker(cx)))
+            .child(
+                div()
+                    .id("link-picker-card")
+                    .w(px(520.))
+                    .max_w_full()
+                    .h(px(420.))
+                    .flex()
+                    .flex_col()
+                    .bg(theme.elevated())
+                    .border_1()
+                    .border_color(theme.border())
+                    .shadow_lg()
+                    .rounded(px(14.))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .px(px(20.))
+                            .py(px(13.))
+                            .border_b_1()
+                            .border_color(theme.border_subtle())
+                            .child(
+                                div()
+                                    .text_size(px(15.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text())
+                                    .child("Link to note"),
+                            )
+                            .child(
+                                div()
+                                    .id("link-picker-close")
+                                    .size(px(26.))
+                                    .rounded(px(6.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(theme.text_3())
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+                                    .child(lucide(LucideIcon::X).size(px(15.)))
+                                    .on_click(cx.listener(|this, _, _, cx| this.close_link_picker(cx))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .px(px(20.))
+                            .py(px(9.))
+                            .border_b_1()
+                            .border_color(theme.border_subtle())
+                            .child(
+                                lucide(LucideIcon::Search)
+                                    .size(px(14.))
+                                    .text_color(theme.text_3()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(13.))
+                                    .text_color(if self.link_picker_query.is_empty() {
+                                        theme.text_3()
+                                    } else {
+                                        theme.text()
+                                    })
+                                    .child(if self.link_picker_query.is_empty() {
+                                        "Search notes…".to_string()
+                                    } else {
+                                        self.link_picker_query.clone()
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(theme.text_3())
+                                    .child("Esc to close"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("link-picker-list")
+                            .flex_1()
+                            .min_h(px(0.))
+                            .overflow_y_scroll()
+                            .px(px(8.))
+                            .py(px(6.))
+                            .track_focus(&self.link_picker_focus)
+                            .on_key_down(cx.listener(Self::link_picker_key_down))
+                            .children(rows),
+                    ),
+            )
+    }
+
     fn run_shortcut(
         &mut self,
         id: ShortcutId,
@@ -9671,6 +9970,7 @@ impl InkwellShell {
             || self.menu.is_some()
             || self.settings_open
             || self.template_picker_open
+            || self.link_picker_open
         {
             return;
         }
@@ -9856,6 +10156,7 @@ impl InkwellShell {
     }
 
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.link_picker_open = false;
         self.settings_open = true;
         window.focus(&self.settings_focus, cx);
         cx.notify();
@@ -11413,6 +11714,9 @@ impl Render for InkwellShell {
         }
         if self.template_picker_open {
             root = root.child(self.render_template_picker(cx));
+        }
+        if self.link_picker_open {
+            root = root.child(self.render_link_picker(cx));
         }
         if self.dialog.is_some() {
             root = root.child(self.render_dialog(window, cx));
