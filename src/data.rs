@@ -91,6 +91,30 @@ pub struct PersistedData {
     pub settings: Settings,
 }
 
+/// Remove only requested notes that are already in Trash.
+pub fn delete_trashed_notes(data: &mut PersistedData, requested: &std::collections::HashSet<String>) -> usize {
+    let before = data.notes.len();
+    data.notes.retain(|note| !(note.deletedAt.is_some() && !note.isTemplate && requested.contains(&note.id)));
+    before - data.notes.len()
+}
+
+#[cfg(test)]
+mod deletion_tests {
+    use super::*;
+
+    #[test]
+    fn permanent_deletion_only_removes_requested_trashed_notes() {
+        let mut data = seed_data();
+        let live = data.notes.iter().find(|n| !n.isTemplate && n.deletedAt.is_none()).unwrap().id.clone();
+        let trashed = data.notes.iter().find(|n| n.deletedAt.is_some() && !n.isTemplate).unwrap().id.clone();
+        let requested = [live.clone(), trashed.clone(), "missing".to_string()].into_iter().collect();
+        assert_eq!(delete_trashed_notes(&mut data, &requested), 1);
+        assert!(data.notes.iter().any(|n| n.id == live));
+        assert!(!data.notes.iter().any(|n| n.id == trashed));
+        assert_eq!(delete_trashed_notes(&mut data, &requested), 0);
+    }
+}
+
 /// The first-run workspace, loaded from the embedded seed JSON.
 pub fn seed_data() -> PersistedData {
     serde_json::from_str(include_str!("seed.json")).expect("seed.json should parse")

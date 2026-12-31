@@ -1059,8 +1059,9 @@ impl InkwellShell {
         let Some(dialog) = self.dialog.clone() else {
             return div();
         };
-        let (heading, subtitle, icon, submit_label, danger, disabled) =
+        let (heading, subtitle, icon, submit_label, danger, enabled) =
             self.dialog_meta(&dialog);
+        let disabled = !enabled;
         let body = self.dialog_body(&dialog, &theme, window, cx);
         let cancel_id = "dialog-cancel";
         let submit_id = "dialog-submit";

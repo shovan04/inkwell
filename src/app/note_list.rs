@@ -230,7 +230,7 @@ impl InkwellShell {
                     .text_center()
                     .text_size(px(12.5))
                     .text_color(theme.text_3())
-                    .child(icon_color(LucideIcon::Files, 22., theme.text_3()))
+                    .child(icon_color(LucideIcon::ClipboardList, 22., theme.text_3()))
                     .child(if query.is_empty() {
                         "No templates yet — open a note’s menu and choose “Use Template…” to build one."
                     } else {
@@ -866,7 +866,9 @@ impl InkwellShell {
         }
 
         // Trash toolbar.
-        if in_trash && count > 0 && !multi {
+        let trash_count = self.data.notes.iter()
+            .filter(|note| note.deletedAt.is_some() && !note.isTemplate).count();
+        if in_trash && trash_count > 0 {
             panel = panel.child(
                 div()
                     .flex_none()
@@ -878,7 +880,7 @@ impl InkwellShell {
                     .pb(px(8.))
                     .text_size(px(11.5))
                     .text_color(theme.text_3())
-                    .child(format!("{count} in Trash"))
+                    .child(format!("{trash_count} in Trash"))
                     .child(
                         div()
                             .id("empty-trash")

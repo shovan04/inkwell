@@ -284,6 +284,7 @@ impl InkwellShell {
             DialogState::EmptyTrash => {
                 self.empty_trash(window, cx);
                 self.close_dialog(cx);
+                self.restore_focus_after_dialog(window, cx);
             }
             DialogState::DeleteForever { ids } => {
                 let targets: Vec<String> = ids
@@ -387,6 +388,7 @@ impl InkwellShell {
         window.focus(if trashed { &title_focus } else { &body_focus }, cx);
     }
 
+    // The final flag indicates whether the confirmation button is enabled.
     pub(super) fn dialog_meta(&self, dialog: &DialogState) -> (String, String, LucideIcon, String, bool, bool) {
         match dialog {
             DialogState::NewNotebook { parent_id } => {

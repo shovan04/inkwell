@@ -213,6 +213,18 @@ impl InkwellShell {
                 entries.insert(key.clone(), Entry::Pending);
                 let job = key.clone();
                 cx.spawn(async move |this, cx| {
+                    // Wait briefly for a typing burst to settle. Obsolete diagrams
+                    // must not occupy the render queue or replace the current one.
+                    if job.kind == "mermaid" {
+                        cx.background_executor().timer(std::time::Duration::from_millis(180)).await;
+                        let current = this.update(cx, |shell, _| {
+                            shell.selected_note().is_some_and(|note| note.body.contains(&job.source))
+                        }).unwrap_or(false);
+                        if !current {
+                            cache().lock().unwrap().remove(&key);
+                            return;
+                        }
+                    }
                     let result = cx
                         .background_executor()
                         .spawn(async move { render(&job) })

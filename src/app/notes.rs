@@ -637,9 +637,13 @@ impl InkwellShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let id_set: HashSet<String> = ids.into_iter().collect();
-        let count = id_set.len();
-        self.data.notes.retain(|n| !id_set.contains(&n.id));
+        // Permanent deletion only applies to notes already in Trash.
+        let requested: HashSet<String> = ids.into_iter().collect();
+        let id_set: HashSet<String> = self.data.notes.iter()
+            .filter(|n| n.deletedAt.is_some() && !n.isTemplate && requested.contains(&n.id))
+            .map(|n| n.id.clone()).collect();
+        let count = data::delete_trashed_notes(&mut self.data, &id_set);
+        if count == 0 { return; }
         self.persist();
         let selected_removed = self
             .selected_note_id
@@ -682,6 +686,7 @@ impl InkwellShell {
             .filter(|n| n.deletedAt.is_some() && !n.isTemplate)
             .map(|n| n.id.clone())
             .collect();
+        if ids.is_empty() { return; }
         self.delete_notes_forever(ids, window, cx);
     }
 

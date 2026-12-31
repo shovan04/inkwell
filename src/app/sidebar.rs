@@ -360,7 +360,7 @@ impl InkwellShell {
             ))
             .child(self.nav_row(
                 "Templates",
-                LucideIcon::Files,
+                LucideIcon::ClipboardList,
                 View::Templates,
                 self.view == View::Templates,
                 Some(count_templates),
