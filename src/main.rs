@@ -13,8 +13,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight,
-    HighlightStyle, KeyBinding, KeyDownEvent, Render, Rgba, SharedString, Stateful, StyledText,
-    Subscription, Window,
+    HighlightStyle, KeyBinding, KeyDownEvent, Point, Render, Rgba, SharedString, Stateful,
+    StyledText, Subscription, Window, Pixels,
     WindowBounds, WindowOptions, actions, anchored, deferred, div, point, prelude::*, px, relative,
     rgb, rgba, size,
 };
@@ -261,10 +261,198 @@ impl EditorMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MoveMode {
+    Move,
+    Restore,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum ConfirmDialog {
-    DeleteForever(Vec<String>),
+enum DialogState {
+    NewNotebook { parent_id: Option<String> },
+    RenameNotebook { id: String },
+    DeleteNotebook { id: String },
+    NewTag,
+    RenameTag { id: String },
+    DeleteTag { id: String },
     EmptyTrash,
+    DeleteForever { ids: Vec<String> },
+    MoveNotes { ids: Vec<String>, mode: MoveMode },
+    ResetDemo,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToastKind {
+    Info,
+    Success,
+    Error,
+}
+
+#[derive(Debug, Clone)]
+enum ToastAction {
+    UndoTrash { ids: Vec<String>, ts: i64 },
+}
+
+#[derive(Debug, Clone)]
+struct Toast {
+    id: u64,
+    message: String,
+    kind: ToastKind,
+    action: Option<(String, ToastAction)>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct IconChoice {
+    key: &'static str,
+    label: &'static str,
+}
+
+const TAG_COLORS: [(&str, &str); 10] = [
+    ("Indigo", "#5b6ee1"),
+    ("Magenta", "#c73e9b"),
+    ("Amber", "#c97a16"),
+    ("Emerald", "#2f9e6e"),
+    ("Teal", "#0f8f96"),
+    ("Red", "#d0454c"),
+    ("Violet", "#7b52d3"),
+    ("Slate", "#64748b"),
+    ("Orange", "#d1602a"),
+    ("Cyan", "#1f8fb3"),
+];
+
+const NOTEBOOK_ICON_KEYS: &[IconChoice] = &[
+    IconChoice { key: "inbox", label: "Inbox" },
+    IconChoice { key: "rocket", label: "Rocket" },
+    IconChoice { key: "sparkles", label: "Sparkles" },
+    IconChoice { key: "file-text", label: "File text" },
+    IconChoice { key: "file-input", label: "File input" },
+    IconChoice { key: "folder-kanban", label: "Folder kanban" },
+    IconChoice { key: "pen-tool", label: "Pen tool" },
+    IconChoice { key: "notebook-pen", label: "Notebook pen" },
+    IconChoice { key: "notebook", label: "Notebook" },
+    IconChoice { key: "folder", label: "Folder" },
+    IconChoice { key: "folder-open", label: "Folder open" },
+    IconChoice { key: "book-open", label: "Book open" },
+    IconChoice { key: "book", label: "Book" },
+    IconChoice { key: "star", label: "Star" },
+    IconChoice { key: "briefcase", label: "Briefcase" },
+    IconChoice { key: "lightbulb", label: "Lightbulb" },
+    IconChoice { key: "code", label: "Code" },
+    IconChoice { key: "heart", label: "Heart" },
+    IconChoice { key: "home", label: "Home" },
+    IconChoice { key: "graduation-cap", label: "Graduation cap" },
+    IconChoice { key: "plane", label: "Plane" },
+    IconChoice { key: "coffee", label: "Coffee" },
+    IconChoice { key: "music", label: "Music" },
+    IconChoice { key: "camera", label: "Camera" },
+    IconChoice { key: "wrench", label: "Wrench" },
+    IconChoice { key: "flask-conical", label: "Flask conical" },
+    IconChoice { key: "globe", label: "Globe" },
+    IconChoice { key: "tag", label: "Tag" },
+    IconChoice { key: "archive", label: "Archive" },
+    IconChoice { key: "bookmark", label: "Bookmark" },
+    IconChoice { key: "calendar", label: "Calendar" },
+    IconChoice { key: "check-square", label: "Check square" },
+    IconChoice { key: "dollar-sign", label: "Dollar sign" },
+    IconChoice { key: "dumbbell", label: "Dumbbell" },
+    IconChoice { key: "flag", label: "Flag" },
+    IconChoice { key: "gift", label: "Gift" },
+    IconChoice { key: "leaf", label: "Leaf" },
+    IconChoice { key: "map", label: "Map" },
+    IconChoice { key: "message-square", label: "Message square" },
+    IconChoice { key: "palette", label: "Palette" },
+    IconChoice { key: "phone", label: "Phone" },
+    IconChoice { key: "shopping-cart", label: "Shopping cart" },
+    IconChoice { key: "terminal", label: "Terminal" },
+    IconChoice { key: "trophy", label: "Trophy" },
+    IconChoice { key: "umbrella", label: "Umbrella" },
+    IconChoice { key: "zap", label: "Zap" },
+    IconChoice { key: "bug", label: "Bug" },
+    IconChoice { key: "layers", label: "Layers" },
+    IconChoice { key: "feather", label: "Feather" },
+    IconChoice { key: "compass", label: "Compass" },
+    IconChoice { key: "pencil-ruler", label: "Pencil ruler" },
+    IconChoice { key: "users", label: "Users" },
+    IconChoice { key: "wallet", label: "Wallet" },
+    IconChoice { key: "watch", label: "Watch" },
+    IconChoice { key: "sprout", label: "Sprout" },
+    IconChoice { key: "puzzle", label: "Puzzle" },
+    IconChoice { key: "key", label: "Key" },
+    IconChoice { key: "package", label: "Package" },
+    IconChoice { key: "paperclip", label: "Paperclip" },
+    IconChoice { key: "scissors", label: "Scissors" },
+    IconChoice { key: "truck", label: "Truck" },
+];
+
+fn notebook_icon(key: &str) -> LucideIcon {
+    match key {
+        "inbox" => LucideIcon::Inbox,
+        "rocket" => LucideIcon::Rocket,
+        "sparkles" => LucideIcon::Sparkles,
+        "file-text" => LucideIcon::FileText,
+        "file-input" => LucideIcon::FileInput,
+        "folder-kanban" => LucideIcon::FolderKanban,
+        "pen-tool" => LucideIcon::PenTool,
+        "notebook-pen" => LucideIcon::NotebookPen,
+        "notebook" => LucideIcon::Notebook,
+        "folder" => LucideIcon::Folder,
+        "folder-open" => LucideIcon::FolderOpen,
+        "book-open" => LucideIcon::BookOpen,
+        "book" => LucideIcon::Book,
+        "star" => LucideIcon::Star,
+        "briefcase" => LucideIcon::Briefcase,
+        "lightbulb" => LucideIcon::Lightbulb,
+        "code" => LucideIcon::Code,
+        "heart" => LucideIcon::Heart,
+        "home" => LucideIcon::House,
+        "graduation-cap" => LucideIcon::GraduationCap,
+        "plane" => LucideIcon::Plane,
+        "coffee" => LucideIcon::Coffee,
+        "music" => LucideIcon::Music,
+        "camera" => LucideIcon::Camera,
+        "wrench" => LucideIcon::Wrench,
+        "flask-conical" => LucideIcon::FlaskConical,
+        "globe" => LucideIcon::Globe,
+        "tag" => LucideIcon::Tag,
+        "archive" => LucideIcon::Archive,
+        "bookmark" => LucideIcon::Bookmark,
+        "calendar" => LucideIcon::Calendar,
+        "check-square" => LucideIcon::SquareCheck,
+        "dollar-sign" => LucideIcon::DollarSign,
+        "dumbbell" => LucideIcon::Dumbbell,
+        "flag" => LucideIcon::Flag,
+        "gift" => LucideIcon::Gift,
+        "leaf" => LucideIcon::Leaf,
+        "map" => LucideIcon::Map,
+        "message-square" => LucideIcon::MessageSquare,
+        "palette" => LucideIcon::Palette,
+        "phone" => LucideIcon::Phone,
+        "shopping-cart" => LucideIcon::ShoppingCart,
+        "terminal" => LucideIcon::Terminal,
+        "trophy" => LucideIcon::Trophy,
+        "umbrella" => LucideIcon::Umbrella,
+        "zap" => LucideIcon::Zap,
+        "bug" => LucideIcon::Bug,
+        "layers" => LucideIcon::Layers,
+        "feather" => LucideIcon::Feather,
+        "compass" => LucideIcon::Compass,
+        "pencil-ruler" => LucideIcon::PencilRuler,
+        "users" => LucideIcon::Users,
+        "wallet" => LucideIcon::Wallet,
+        "watch" => LucideIcon::Watch,
+        "sprout" => LucideIcon::Sprout,
+        "puzzle" => LucideIcon::Puzzle,
+        "key" => LucideIcon::Key,
+        "package" => LucideIcon::Package,
+        "paperclip" => LucideIcon::Paperclip,
+        "scissors" => LucideIcon::Scissors,
+        "truck" => LucideIcon::Truck,
+        _ => LucideIcon::Notebook,
+    }
+}
+
+fn clean_tag_name(name: &str) -> String {
+    name.trim().trim_start_matches('#').trim().to_string()
 }
 
 /// A Telescope result.
@@ -458,13 +646,27 @@ struct InkwellShell {
     selected_ids: Vec<String>,
     search: String,
     search_global: bool,
+    dialog: Option<DialogState>,
+    dialog_name: String,
+    dialog_icon: String,
+    dialog_color: String,
+    dialog_target: String,
+    dialog_error: Option<String>,
+    dialog_all_selected: bool,
+    dialog_focus: FocusHandle,
+    toasts: Vec<Toast>,
+    toast_counter: u64,
+    tag_popover_open: bool,
+    tag_popover_query: String,
+    tag_popover_active: usize,
+    tag_popover_pos: Point<Pixels>,
+    tag_popover_focus: FocusHandle,
     editor_mode: EditorMode,
     distraction_free: bool,
     title_editor: Entity<TextEditor>,
     body_editor: Entity<TextEditor>,
     preview_cache: Option<(String, Vec<Block>)>,
     note_menu_open: bool,
-    confirm_dialog: Option<ConfirmDialog>,
     palette_open: bool,
     palette_query: String,
     palette_selected: usize,
@@ -479,6 +681,8 @@ impl InkwellShell {
         let root_focus = cx.focus_handle();
         let palette_focus = cx.focus_handle();
         let search_focus = cx.focus_handle();
+        let dialog_focus = cx.focus_handle();
+        let tag_popover_focus = cx.focus_handle();
         let theme = theme::find(&data.settings.themeId)
             .or_else(|| theme::find("midnight"))
             .unwrap();
@@ -537,7 +741,21 @@ impl InkwellShell {
             body_editor,
             preview_cache: None,
             note_menu_open: false,
-            confirm_dialog: None,
+            dialog: None,
+            dialog_name: String::new(),
+            dialog_icon: String::new(),
+            dialog_color: String::new(),
+            dialog_target: String::new(),
+            dialog_error: None,
+            dialog_all_selected: false,
+            dialog_focus,
+            toasts: Vec::new(),
+            toast_counter: 0,
+            tag_popover_open: false,
+            tag_popover_query: String::new(),
+            tag_popover_active: 0,
+            tag_popover_pos: point(px(0.), px(0.)),
+            tag_popover_focus,
             palette_open: false,
             palette_query: String::new(),
             palette_selected: 0,
@@ -785,11 +1003,33 @@ impl InkwellShell {
     }
 
     fn reconcile_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let valid = self.selected_note().is_some();
-        if !valid {
-            let next = self.visible_notes().first().map(|n| n.id.clone());
-            self.select_note(next, window, cx);
+        let list = self.visible_notes();
+        let still_visible = self
+            .selected_note_id
+            .as_ref()
+            .map(|id| list.iter().any(|n| &n.id == id))
+            .unwrap_or(false);
+        if still_visible {
+            let valid: HashSet<&str> = list.iter().map(|n| n.id.as_str()).collect();
+            let pruned: Vec<String> = self
+                .selected_ids
+                .iter()
+                .filter(|id| valid.contains(id.as_str()))
+                .cloned()
+                .collect();
+            if pruned.len() != self.selected_ids.len() {
+                self.selected_ids = if pruned.is_empty() {
+                    self.selected_note_id.iter().cloned().collect()
+                } else {
+                    pruned
+                };
+                cx.notify();
+            }
+            return;
         }
+        let next = list.first().map(|n| n.id.clone());
+        self.selected_ids = next.iter().cloned().collect();
+        self.load_note(next, window, cx);
     }
 
     // ---- note actions ----
@@ -803,20 +1043,28 @@ impl InkwellShell {
             n += 1;
         }
         let last_book = self.data.settings.lastBookId.clone();
-        let book_id = if self.data.notebooks.iter().any(|b| b.id == last_book) {
-            last_book
-        } else {
-            self.data
-                .notebooks
-                .first()
-                .map(|b| b.id.clone())
-                .unwrap_or_default()
+        let valid_book = |book: &str| -> Option<String> {
+            self.data.notebooks.iter().any(|b| &b.id == book).then(|| book.to_string())
+        };
+        let selected_book = self
+            .selected_note()
+            .filter(|note| note.deletedAt.is_none() && !note.isTemplate)
+            .map(|note| note.bookId.clone());
+        let book_id = match self.view.clone() {
+            View::Notebook(id) if valid_book(&id).is_some() => id,
+            _ => {
+                let candidate = selected_book
+                    .filter(|book| valid_book(book).is_some())
+                    .or_else(|| valid_book(&last_book))
+                    .or_else(|| self.data.notebooks.first().map(|b| b.id.clone()));
+                candidate.unwrap_or_default()
+            }
         };
         let note = Note {
             id: id.clone(),
             title: String::new(),
             body: String::new(),
-            bookId: book_id,
+            bookId: book_id.clone(),
             tags: Vec::new(),
             status: self.data.settings.defaultStatus.clone(),
             pinned: false,
@@ -827,10 +1075,19 @@ impl InkwellShell {
             trashedFromBookId: None,
         };
         self.data.notes.push(note);
-        self.data.settings.lastBookId = self.data.notes.last().unwrap().bookId.clone();
-        if matches!(self.view, View::Templates | View::Trash) {
-            self.view = View::All;
-        }
+        self.data.settings.lastBookId = book_id.clone();
+        let next_view = if matches!(self.view, View::Templates | View::Trash) {
+            View::All
+        } else if matches!(self.view, View::Tag(_) | View::Status(_) | View::Pinned)
+            || !self.search.is_empty()
+        {
+            View::Notebook(book_id.clone())
+        } else {
+            self.view.clone()
+        };
+        self.view = next_view;
+        self.search.clear();
+        self.search_global = true;
         self.select_note(Some(id), window, cx);
         let title_focus = self.title_editor.read(cx).focus_handle_ref().clone();
         window.focus(&title_focus, cx);
@@ -838,13 +1095,25 @@ impl InkwellShell {
     }
 
     fn toggle_pin(&mut self, cx: &mut Context<Self>) {
-        if let Some(note) = self.selected_note_mut()
-            && note.deletedAt.is_none()
-        {
-            note.pinned = !note.pinned;
-            note.updatedAt = now_ms();
+        let new_pinned = if let Some(note) = self.selected_note_mut() {
+            if note.deletedAt.is_none() {
+                note.pinned = !note.pinned;
+                note.updatedAt = now_ms();
+                Some(note.pinned)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(pinned) = new_pinned {
             self.persist();
             cx.notify();
+            self.push_toast(
+                if pinned { "Pinned to top" } else { "Unpinned note" }.to_string(),
+                ToastKind::Info,
+                cx,
+            );
         }
     }
 
@@ -886,7 +1155,9 @@ impl InkwellShell {
             .map(|i| i + 1)
             .unwrap_or(0);
         self.data.notes.insert(pos.min(self.data.notes.len()), copy);
+        self.persist();
         self.select_note(Some(id), window, cx);
+        self.push_toast("Note duplicated", ToastKind::Success, cx);
     }
 
     fn trash_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -961,6 +1232,19 @@ impl InkwellShell {
             self.note_menu_open = false;
             cx.notify();
         }
+        let count = id_set.len();
+        let undo_ids: Vec<String> = id_set.iter().cloned().collect();
+        self.push_toast_action(
+            if count == 1 {
+                "Moved note to Trash".to_string()
+            } else {
+                format!("Moved {count} notes to Trash")
+            },
+            ToastKind::Success,
+            "Undo",
+            ToastAction::UndoTrash { ids: undo_ids, ts },
+            cx,
+        );
     }
 
     fn restore_note(
@@ -1037,6 +1321,15 @@ impl InkwellShell {
             }
             cx.notify();
         }
+        self.push_toast(
+            if id_set.len() == 1 {
+                "Note restored".to_string()
+            } else {
+                format!("{} notes restored", id_set.len())
+            },
+            ToastKind::Success,
+            cx,
+        );
     }
 
     fn delete_forever(
@@ -1055,8 +1348,8 @@ impl InkwellShell {
         cx: &mut Context<Self>,
     ) {
         let id_set: HashSet<String> = ids.into_iter().collect();
+        let count = id_set.len();
         self.data.notes.retain(|n| !id_set.contains(&n.id));
-        self.confirm_dialog = None;
         self.persist();
         let selected_removed = self
             .selected_note_id
@@ -1080,6 +1373,15 @@ impl InkwellShell {
             }
             cx.notify();
         }
+        self.push_toast(
+            if count == 1 {
+                "Note deleted permanently".to_string()
+            } else {
+                format!("{count} notes deleted permanently")
+            },
+            ToastKind::Info,
+            cx,
+        );
     }
 
     fn empty_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1114,17 +1416,6 @@ impl InkwellShell {
         self.preview_cache = None;
         self.persist();
         cx.notify();
-    }
-
-    fn remove_tag_from_note(&mut self, tag_id: &str, cx: &mut Context<Self>) {
-        if let Some(note) = self.selected_note_mut()
-            && note.deletedAt.is_none()
-        {
-            note.tags.retain(|t| t != tag_id);
-            note.updatedAt = now_ms();
-            self.persist();
-            cx.notify();
-        }
     }
 
     fn set_status(&mut self, status: &str, cx: &mut Context<Self>) {
@@ -1384,10 +1675,9 @@ impl InkwellShell {
             self.close_palette(window, cx);
             changed = true;
         }
-        if self.confirm_dialog.is_some() {
-            self.confirm_dialog = None;
+        if self.dialog.is_some() {
+            self.close_dialog(cx);
             changed = true;
-            cx.notify();
         }
         if self.note_menu_open {
             self.note_menu_open = false;
@@ -2375,10 +2665,12 @@ impl InkwellShell {
                         LucideIcon::Trash2,
                         true,
                         &theme,
-                        Box::new(move |this, _window, cx| {
-                            this.confirm_dialog =
-                                Some(ConfirmDialog::DeleteForever(ids_delete.clone()));
-                            cx.notify();
+                        Box::new(move |this, window, cx| {
+                            this.open_dialog(
+                                DialogState::DeleteForever { ids: ids_delete.clone() },
+                                window,
+                                cx,
+                            );
                         }),
                         cx,
                     ),
@@ -2466,8 +2758,8 @@ impl InkwellShell {
                             .cursor_pointer()
                             .hover(|s| s.underline())
                             .child("Empty Trash…")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.confirm_dialog = Some(ConfirmDialog::EmptyTrash);
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_dialog(DialogState::EmptyTrash, window, cx);
                                 cx.notify();
                             })),
                     ),
@@ -3372,7 +3664,14 @@ impl InkwellShell {
                     .child(lucide(LucideIcon::FolderInput).size(px(13.)))
                     .child("Restore to…")
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.restore_note(&note_id_restore, None, window, cx);
+                        this.open_dialog(
+                            DialogState::MoveNotes {
+                                ids: vec![note_id_restore.clone()],
+                                mode: MoveMode::Restore,
+                            },
+                            window,
+                            cx,
+                        );
                     })),
             )
             .child(
@@ -3391,8 +3690,8 @@ impl InkwellShell {
                     .hover(|s| s.bg(theme.danger_soft()))
                     .child(lucide(LucideIcon::Trash2).size(px(13.)))
                     .child("Delete…")
-                    .on_click(cx.listener(move |this, _, _window, cx| {
-                        this.confirm_dialog = Some(ConfirmDialog::DeleteForever(vec![note_id_confirm.clone()]));
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_dialog(DialogState::DeleteForever { ids: vec![note_id_confirm.clone()] }, window, cx);
                         cx.notify();
                     })),
             );
@@ -3713,9 +4012,9 @@ impl InkwellShell {
                 "Delete Permanently…",
                 LucideIcon::Trash2,
                 true,
-                Box::new(move |this, _window, cx| {
+                Box::new(move |this, window, cx| {
                     this.note_menu_open = false;
-                    this.confirm_dialog = Some(ConfirmDialog::DeleteForever(vec![id2.clone()]));
+                    this.open_dialog(DialogState::DeleteForever { ids: vec![id2.clone()] }, window, cx);
                     cx.notify();
                 }),
                 cx,
@@ -3960,62 +4259,7 @@ impl InkwellShell {
                         this.cycle_status(cx);
                     })),
             );
-            // Tag chips
-            for tag_id in &note.tags {
-                if let Some(tag) = self.data.tags.iter().find(|t| &t.id == tag_id).cloned() {
-                    let color = parse_hex_color(&tag.color).unwrap_or(theme.accent());
-                    let tid = tag.id.clone();
-                    meta_row = meta_row.child(
-                        div()
-                            .h(px(22.))
-                            .pl(px(8.))
-                            .pr(px(4.))
-                            .rounded(px(6.))
-                            .bg(color)
-                            .flex()
-                            .items_center()
-                            .gap(px(3.))
-                            .text_size(px(11.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgba(0xFFFFFFFF))
-                            .child(tag.name.clone())
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("tag-remove-{}", tag.id)))
-                                    .size(px(15.))
-                                    .rounded_full()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(rgba(0x00000044)))
-                                    .child(
-                                        lucide(LucideIcon::X)
-                                            .size(px(11.))
-                                            .text_color(rgba(0xFFFFFFCC)),
-                                    )
-                                    .on_click(cx.listener(move |this, _, _window, cx| {
-                                        this.remove_tag_from_note(&tid, cx);
-                                    })),
-                            ),
-                    );
-                }
-            }
-            meta_row = meta_row.child(
-                div()
-                    .id("meta-add-tag")
-                    .flex()
-                    .items_center()
-                    .gap(px(5.))
-                    .h(px(24.))
-                    .px(px(7.))
-                    .rounded(px(6.))
-                    .text_size(px(12.))
-                    .text_color(theme.text_2())
-                    .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
-                    .child(lucide(LucideIcon::Plus).size(px(13.)))
-                    .when(note.tags.is_empty(), |el| el.child("Tag")),
-            );
+            meta_row = meta_row.child(self.render_tag_editor(&note, &theme, cx));
         }
         meta_row = meta_row.child(div().flex_1());
         if read_only {
@@ -4256,60 +4500,2051 @@ impl InkwellShell {
         .with_priority(1)
     }
 
-    fn render_confirm_delete(&self, cx: &mut Context<Self>) -> Div {
-        let theme = self.current_theme();
-        let Some(dialog) = self.confirm_dialog.clone() else {
-            return div();
+    fn note_title_for(&self, id: &str) -> String {
+        self.data
+            .notes
+            .iter()
+            .find(|n| &n.id == id)
+            .map(|n| {
+                if n.title.trim().is_empty() {
+                    "Untitled".to_string()
+                } else {
+                    n.title.clone()
+                }
+            })
+            .unwrap_or_else(|| "Deleted note".into())
+    }
+
+    fn books_flat(&self) -> Vec<(usize, &data::Notebook)> {
+        let depths = notebook_depths(&self.data);
+        self.data
+            .notebooks
+            .iter()
+            .map(|nb| (depths.get(&nb.id).copied().unwrap_or(0), nb))
+            .collect()
+    }
+
+    fn new_book_id(&self) -> String {
+        let base = format!("book-{}", now_ms());
+        let mut id = base.clone();
+        let mut n = 1;
+        while self.data.notebooks.iter().any(|b| b.id == id) {
+            id = format!("{base}-{n}");
+            n += 1;
+        }
+        id
+    }
+
+    fn new_tag_id(&self) -> String {
+        let base = format!("tag-{}", now_ms());
+        let mut id = base.clone();
+        let mut n = 1;
+        while self.data.tags.iter().any(|t| t.id == id) {
+            id = format!("{base}-{n}");
+            n += 1;
+        }
+        id
+    }
+
+    fn push_toast(
+        &mut self,
+        message: impl Into<String>,
+        kind: ToastKind,
+        cx: &mut Context<Self>,
+    ) {
+        self.push_toast_action_inner(message, kind, None, 4000, cx);
+    }
+
+    fn push_toast_action(
+        &mut self,
+        message: impl Into<String>,
+        kind: ToastKind,
+        label: impl Into<String>,
+        action: ToastAction,
+        cx: &mut Context<Self>,
+    ) {
+        self.push_toast_action_inner(message, kind, Some((label.into(), action)), 5000, cx);
+    }
+
+    fn push_toast_action_inner(
+        &mut self,
+        message: impl Into<String>,
+        kind: ToastKind,
+        action: Option<(String, ToastAction)>,
+        duration: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let id = {
+            self.toast_counter += 1;
+            self.toast_counter
         };
-        let (heading, body_text, confirm_label) = match &dialog {
-            ConfirmDialog::EmptyTrash => {
+        self.toasts.push(Toast {
+            id,
+            message: message.into(),
+            kind,
+            action,
+        });
+        while self.toasts.len() > 3 {
+            self.toasts.remove(0);
+        }
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(duration))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.toasts.retain(|t| t.id != id);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.toasts.retain(|t| t.id != id);
+        cx.notify();
+    }
+
+    fn run_toast_action(
+        &mut self,
+        action: ToastAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            ToastAction::UndoTrash { ids, ts } => self.undo_trash(ids, ts, window, cx),
+        }
+    }
+
+    fn undo_trash(
+        &mut self,
+        ids: Vec<String>,
+        ts: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id_set: HashSet<String> = ids.into_iter().collect();
+        let valid_books: HashSet<String> =
+            self.data.notebooks.iter().map(|b| b.id.clone()).collect();
+        let mut restored = 0usize;
+        for note in &mut self.data.notes {
+            if !id_set.contains(&note.id) || note.deletedAt != Some(ts) {
+                continue;
+            }
+            let previous = note.trashedFromBookId.clone();
+            note.deletedAt = None;
+            note.trashedFromBookId = None;
+            if let Some(book) = previous.filter(|b| valid_books.contains(b)) {
+                note.bookId = book;
+            }
+            note.updatedAt = now_ms();
+            restored += 1;
+        }
+        if restored > 0 {
+            self.persist();
+            self.reconcile_selection(window, cx);
+            self.push_toast("Restored from Trash", ToastKind::Success, cx);
+        }
+    }
+
+    fn create_notebook(
+        &mut self,
+        name: &str,
+        parent_id: Option<String>,
+        icon: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let clean = name.trim();
+        if clean.is_empty() {
+            return None;
+        }
+        let valid_parent = parent_id.filter(|p| self.data.notebooks.iter().any(|b| &b.id == p));
+        let id = self.new_book_id();
+        let ts = now_ms();
+        self.data.notebooks.push(data::Notebook {
+            id: id.clone(),
+            name: clean.to_string(),
+            parentId: valid_parent.clone(),
+            icon: if icon.is_empty() { "notebook".into() } else { icon.to_string() },
+            createdAt: ts,
+        });
+        self.data.settings.lastBookId = id.clone();
+        if let Some(parent) = &valid_parent {
+            self.data.settings.collapsedBooks.insert(parent.clone(), false);
+        }
+        self.view = View::Notebook(id.clone());
+        self.search.clear();
+        self.search_global = true;
+        self.select_note(None, window, cx);
+        self.persist();
+        Some(id)
+    }
+
+    fn rename_notebook(&mut self, id: &str, name: &str, icon: &str) -> bool {
+        let Some(nb) = self.data.notebooks.iter_mut().find(|b| &b.id == id) else {
+            return false;
+        };
+        let clean = name.trim();
+        if !clean.is_empty() {
+            nb.name = clean.to_string();
+        }
+        if !icon.is_empty() {
+            nb.icon = icon.to_string();
+        }
+        self.persist();
+        true
+    }
+
+    fn delete_notebook(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(nb) = self.data.notebooks.iter().find(|b| &b.id == id).cloned() else {
+            return false;
+        };
+        let ids = search::notebook_tree_ids(&self.data.notebooks, &nb.id);
+        let remaining: Vec<&data::Notebook> = self
+            .data
+            .notebooks
+            .iter()
+            .filter(|b| !ids.contains(&b.id))
+            .collect();
+        let fallback: Option<String> = nb
+            .parentId
+            .as_deref()
+            .filter(|p| remaining.iter().any(|b| b.id == *p))
+            .map(|p| p.to_string())
+            .or_else(|| remaining.iter().find(|b| b.parentId.is_none()).map(|b| b.id.clone()))
+            .or_else(|| remaining.first().map(|b| b.id.clone()));
+        let Some(fallback) = fallback else {
+            self.push_toast("At least one notebook is required", ToastKind::Error, cx);
+            return false;
+        };
+        let fallback_name = self
+            .data
+            .notebooks
+            .iter()
+            .find(|b| b.id == fallback)
+            .map(|b| b.name.clone())
+            .unwrap_or_else(|| "notebook".into());
+        let moved_notes = self
+            .data
+            .notes
+            .iter()
+            .filter(|n| !n.isTemplate && ids.contains(&n.bookId))
+            .count();
+        let mut collapsed = self.data.settings.collapsedBooks.clone();
+        for del in &ids {
+            collapsed.remove(del);
+        }
+        for note in &mut self.data.notes {
+            if ids.contains(&note.bookId) && !note.isTemplate {
+                note.bookId = fallback.clone();
+            }
+            if let Some(previous) = &note.trashedFromBookId
+                && ids.contains(previous)
+            {
+                note.trashedFromBookId = Some(fallback.clone());
+            }
+        }
+        self.data.notebooks.retain(|b| !ids.contains(&b.id));
+        self.data.settings.collapsedBooks = collapsed;
+        self.data.settings.lastBookId = fallback.clone();
+        if matches!(&self.view, View::Notebook(v) if ids.contains(v)) {
+            self.view = View::Notebook(fallback.clone());
+        }
+        self.search.clear();
+        self.persist();
+        self.reconcile_selection(window, cx);
+        self.push_toast(
+            format!(
+                "Deleted notebook “{}” · {} moved to {fallback_name}",
+                nb.name,
+                if moved_notes == 1 {
+                    "1 note".to_string()
+                } else {
+                    format!("{moved_notes} notes")
+                },
+            ),
+            ToastKind::Info,
+            cx,
+        );
+        true
+    }
+
+    fn create_tag(&mut self, name: &str, color: &str) -> Option<String> {
+        let clean = clean_tag_name(name);
+        if clean.is_empty() {
+            return None;
+        }
+        if self
+            .data
+            .tags
+            .iter()
+            .any(|t| t.name.eq_ignore_ascii_case(&clean))
+        {
+            return None;
+        }
+        let id = self.new_tag_id();
+        let color = if color.is_empty() {
+            TAG_COLORS[self.data.tags.len() % TAG_COLORS.len()].1.to_string()
+        } else {
+            color.to_string()
+        };
+        self.data.tags.push(data::Tag {
+            id: id.clone(),
+            name: clean,
+            color,
+        });
+        self.persist();
+        Some(id)
+    }
+
+    fn add_tag_to_note(&mut self, note_id: &str, name_or_id: &str) -> Option<String> {
+        let cleaned = name_or_id.trim().trim_start_matches('#');
+        if cleaned.is_empty() {
+            return None;
+        }
+        let existing = self
+            .data
+            .tags
+            .iter()
+            .find(|t| t.id == cleaned || t.name.eq_ignore_ascii_case(cleaned))
+            .map(|t| t.id.clone());
+        let tag_id = match existing {
+            Some(id) => id,
+            None => {
+                let id = self.new_tag_id();
+                let color = TAG_COLORS[self.data.tags.len() % TAG_COLORS.len()].1.to_string();
+                self.data.tags.push(data::Tag {
+                    id: id.clone(),
+                    name: cleaned.to_string(),
+                    color,
+                });
+                id
+            }
+        };
+        let mut changed = false;
+        if let Some(note) = self
+            .data
+            .notes
+            .iter_mut()
+            .find(|n| n.id == note_id && n.deletedAt.is_none())
+            && !note.tags.contains(&tag_id)
+        {
+            note.tags.push(tag_id.clone());
+            note.updatedAt = now_ms();
+            changed = true;
+        }
+        if changed {
+            self.persist();
+        }
+        Some(tag_id)
+    }
+
+    fn remove_tag_from_note(
+        &mut self,
+        note_id: &str,
+        tag_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut changed = false;
+        if let Some(note) = self
+            .data
+            .notes
+            .iter_mut()
+            .find(|n| &n.id == note_id && n.tags.iter().any(|t| t == tag_id))
+        {
+            note.tags.retain(|t| t != tag_id);
+            note.updatedAt = now_ms();
+            changed = true;
+        }
+        if changed {
+            self.persist();
+            self.reconcile_selection(window, cx);
+        }
+    }
+
+    fn rename_tag(&mut self, id: &str, name: &str) -> bool {
+        let clean = clean_tag_name(name);
+        if clean.is_empty() {
+            return false;
+        }
+        if self
+            .data
+            .tags
+            .iter()
+            .any(|t| t.id != id && t.name.eq_ignore_ascii_case(&clean))
+        {
+            return false;
+        }
+        if let Some(tag) = self.data.tags.iter_mut().find(|t| &t.id == id) {
+            tag.name = clean;
+            self.persist();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn set_tag_color(&mut self, id: &str, color: &str, cx: &mut Context<Self>) {
+        if let Some(tag) = self.data.tags.iter_mut().find(|t| &t.id == id) {
+            tag.color = color.to_string();
+            self.persist();
+            cx.notify();
+        }
+    }
+
+    fn delete_tag(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tag) = self.data.tags.iter().find(|t| &t.id == id).cloned() else {
+            return;
+        };
+        self.data.tags.retain(|t| &t.id != id);
+        for note in &mut self.data.notes {
+            if note.tags.iter().any(|t| t == id) {
+                note.tags.retain(|t| t != id);
+            }
+        }
+        if matches!(&self.view, View::Tag(v) if v == id) {
+            self.view = View::All;
+            self.search.clear();
+            self.search_global = true;
+        }
+        self.persist();
+        self.reconcile_selection(window, cx);
+        self.push_toast(format!("Tag “{}” deleted", tag.name), ToastKind::Info, cx);
+    }
+
+    fn move_notes_to_book(
+        &mut self,
+        ids: Vec<String>,
+        book_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id_set: HashSet<String> = ids
+            .into_iter()
+            .filter(|id| {
+                self.data
+                    .notes
+                    .iter()
+                    .any(|n| &n.id == id && n.deletedAt.is_none() && !n.isTemplate)
+            })
+            .collect();
+        if id_set.is_empty() {
+            return;
+        }
+        let ts = now_ms();
+        for note in &mut self.data.notes {
+            if id_set.contains(&note.id) {
+                note.bookId = book_id.to_string();
+                note.updatedAt = ts;
+            }
+        }
+        self.data.settings.lastBookId = book_id.to_string();
+        self.persist();
+        self.reconcile_selection(window, cx);
+        let name = self
+            .data
+            .notebooks
+            .iter()
+            .find(|b| &b.id == book_id)
+            .map(|b| b.name.clone())
+            .unwrap_or_else(|| "notebook".into());
+        self.push_toast(
+            if id_set.len() == 1 {
+                format!("Moved to {name}")
+            } else {
+                format!("Moved {} notes to {name}", id_set.len())
+            },
+            ToastKind::Success,
+            cx,
+        );
+    }
+
+    fn open_dialog(
+        &mut self,
+        state: DialogState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (name, icon, color, target) = match &state {
+            DialogState::NewNotebook { .. } => {
+                (String::new(), "notebook".to_string(), String::new(), String::new())
+            }
+            DialogState::RenameNotebook { id } => {
+                let nb = self.data.notebooks.iter().find(|b| &b.id == id);
+                (
+                    nb.map(|b| b.name.clone()).unwrap_or_default(),
+                    nb.map(|b| b.icon.clone()).unwrap_or_else(|| "notebook".into()),
+                    String::new(),
+                    String::new(),
+                )
+            }
+            DialogState::NewTag => (
+                String::new(),
+                String::new(),
+                TAG_COLORS[self.data.tags.len() % TAG_COLORS.len()].1.to_string(),
+                String::new(),
+            ),
+            DialogState::RenameTag { id } => {
+                let tag = self.data.tags.iter().find(|t| &t.id == id);
+                (
+                    tag.map(|t| t.name.clone()).unwrap_or_default(),
+                    String::new(),
+                    tag.map(|t| t.color.clone()).unwrap_or_else(|| TAG_COLORS[0].1.to_string()),
+                    String::new(),
+                )
+            }
+            DialogState::DeleteNotebook { id } => {
+                let nb = self.data.notebooks.iter().find(|b| &b.id == id);
+                (
+                    nb.map(|b| b.name.clone()).unwrap_or_default(),
+                    nb.map(|b| b.icon.clone()).unwrap_or_else(|| "notebook".into()),
+                    String::new(),
+                    String::new(),
+                )
+            }
+            DialogState::DeleteTag { id } => {
+                let tag = self.data.tags.iter().find(|t| &t.id == id);
+                (
+                    tag.map(|t| t.name.clone()).unwrap_or_default(),
+                    String::new(),
+                    tag.map(|t| t.color.clone()).unwrap_or_else(|| TAG_COLORS[0].1.to_string()),
+                    String::new(),
+                )
+            }
+            DialogState::EmptyTrash | DialogState::ResetDemo => (String::new(), String::new(), String::new(), String::new()),
+            DialogState::DeleteForever { .. } => {
+                (String::new(), String::new(), String::new(), String::new())
+            }
+            DialogState::MoveNotes { ids, mode } => {
+                let first = ids.first();
+                let fallback_book = self
+                    .data
+                    .notebooks
+                    .iter()
+                    .find(|b| b.id == self.data.settings.lastBookId)
+                    .map(|b| b.id.clone())
+                    .or_else(|| self.data.notebooks.first().map(|b| b.id.clone()))
+                    .unwrap_or_default();
+                let target = if *mode == MoveMode::Restore {
+                    first
+                        .and_then(|id| {
+                            self.data
+                                .notes
+                                .iter()
+                                .find(|n| &n.id == id)
+                                .and_then(|n| n.trashedFromBookId.clone())
+                        })
+                        .filter(|b| self.data.notebooks.iter().any(|nb| &nb.id == b))
+                        .unwrap_or_else(|| fallback_book.clone())
+                } else {
+                    first
+                        .and_then(|id| {
+                            self.data
+                                .notes
+                                .iter()
+                                .find(|n| &n.id == id)
+                                .map(|n| n.bookId.clone())
+                        })
+                        .filter(|b| self.data.notebooks.iter().any(|nb| &nb.id == b))
+                        .unwrap_or_else(|| fallback_book.clone())
+                };
+                let _ = target.clone();
+                (String::new(), String::new(), String::new(), target)
+            }
+        };
+        self.dialog = Some(state);
+        self.dialog_name = name;
+        self.dialog_icon = icon;
+        self.dialog_color = color;
+        self.dialog_target = target;
+        self.dialog_error = None;
+        self.dialog_all_selected = matches!(
+            &self.dialog,
+            Some(DialogState::RenameNotebook { .. }) | Some(DialogState::RenameTag { .. })
+        );
+        window.focus(&self.dialog_focus, cx);
+        cx.notify();
+    }
+
+    fn close_dialog(&mut self, cx: &mut Context<Self>) {
+        self.dialog = None;
+        self.dialog_error = None;
+        cx.notify();
+    }
+
+    fn dialog_submit_enabled(&self) -> bool {
+        match &self.dialog {
+            Some(DialogState::NewNotebook { .. }) | Some(DialogState::RenameNotebook { .. }) => {
+                !self.dialog_name.trim().is_empty()
+            }
+            Some(DialogState::NewTag) | Some(DialogState::RenameTag { .. }) => {
+                !clean_tag_name(&self.dialog_name).is_empty()
+            }
+            Some(DialogState::DeleteForever { ids }) => !ids.is_empty(),
+            Some(DialogState::MoveNotes { ids, .. }) => !ids.is_empty() && !self.dialog_target.is_empty(),
+            _ => true,
+        }
+    }
+
+    fn dialog_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ks = &event.keystroke;
+        match ks.key.as_str() {
+            "escape" => {
+                self.close_dialog(cx);
+            }
+            "enter" => {
+                if self.dialog_submit_enabled() {
+                    self.submit_dialog(window, cx);
+                }
+            }
+            "backspace" => {
+                if self.dialog_all_selected {
+                    self.dialog_name.clear();
+                    self.dialog_all_selected = false;
+                } else {
+                    self.dialog_name.pop();
+                }
+                self.dialog_error = None;
+                cx.notify();
+            }
+            _ => {
+                let command = ks.modifiers.platform || ks.modifiers.control;
+                if command && ks.key == "a" {
+                    self.dialog_all_selected = true;
+                    cx.notify();
+                    return;
+                }
+                if command && ks.key == "v" {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                        let clean = text.replace(['\n', '\r'], " ");
+                        if self.dialog_all_selected {
+                            self.dialog_name.clear();
+                            self.dialog_all_selected = false;
+                        }
+                        self.dialog_name.push_str(&clean);
+                        self.dialog_error = None;
+                        cx.notify();
+                    }
+                    return;
+                }
+                if command || ks.modifiers.alt {
+                    return;
+                }
+                if let Some(text) = &ks.key_char {
+                    if self.dialog_all_selected {
+                        self.dialog_name.clear();
+                        self.dialog_all_selected = false;
+                    }
+                    self.dialog_name.push_str(text);
+                    self.dialog_error = None;
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    fn submit_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dialog) = self.dialog.clone() else {
+            return;
+        };
+        match dialog {
+            DialogState::NewNotebook { parent_id } => {
+                let name = self.dialog_name.clone();
+                let icon = self.dialog_icon.clone();
+                if self.create_notebook(&name, parent_id, &icon, window, cx).is_some() {
+                    self.close_dialog(cx);
+                    self.restore_focus_after_dialog(window, cx);
+                }
+            }
+            DialogState::RenameNotebook { id } => {
+                let name = self.dialog_name.clone();
+                let icon = self.dialog_icon.clone();
+                if self.rename_notebook(&id, &name, &icon) {
+                    self.close_dialog(cx);
+                    self.restore_focus_after_dialog(window, cx);
+                } else {
+                    self.dialog_error = Some("Notebook name can’t be empty.".into());
+                    cx.notify();
+                }
+            }
+            DialogState::DeleteNotebook { id } => {
+                if self.delete_notebook(&id, window, cx) {
+                    self.close_dialog(cx);
+                }
+            }
+            DialogState::NewTag => {
+                let name = clean_tag_name(&self.dialog_name);
+                let color = self.dialog_color.clone();
+                if name.is_empty() {
+                    self.dialog_error = Some("Tag name can’t be empty.".into());
+                    cx.notify();
+                    return;
+                }
+                if self.data.tags.iter().any(|t| t.name.eq_ignore_ascii_case(&name)) {
+                    self.dialog_error = Some("A tag with that name already exists.".into());
+                    cx.notify();
+                    return;
+                }
+                if let Some(id) = self.create_tag(&name, &color) {
+                    self.view = View::Tag(id.clone());
+                    self.search.clear();
+                    self.search_global = true;
+                    self.close_dialog(cx);
+                    self.restore_focus_after_dialog(window, cx);
+                    self.push_toast(format!("Tag “{name}” created"), ToastKind::Success, cx);
+                    let _ = id;
+                }
+            }
+            DialogState::RenameTag { id } => {
+                let name = clean_tag_name(&self.dialog_name);
+                let color = self.dialog_color.clone();
+                if name.is_empty() {
+                    self.dialog_error = Some("Tag name can’t be empty.".into());
+                    cx.notify();
+                    return;
+                }
+                if self
+                    .data
+                    .tags
+                    .iter()
+                    .any(|t| t.id != id && t.name.eq_ignore_ascii_case(&name))
+                {
+                    self.dialog_error = Some("A tag with that name already exists.".into());
+                    cx.notify();
+                    return;
+                }
+                if self.rename_tag(&id, &name) {
+                    if !color.is_empty() {
+                        self.set_tag_color(&id, &color, cx);
+                    }
+                    self.close_dialog(cx);
+                    self.restore_focus_after_dialog(window, cx);
+                } else {
+                    self.dialog_error = Some("A tag with that name already exists.".into());
+                    cx.notify();
+                }
+            }
+            DialogState::DeleteTag { id } => {
+                self.delete_tag(&id, window, cx);
+                self.close_dialog(cx);
+            }
+            DialogState::EmptyTrash => {
+                self.empty_trash(window, cx);
+                self.close_dialog(cx);
+            }
+            DialogState::DeleteForever { ids } => {
+                let targets: Vec<String> = ids
+                    .into_iter()
+                    .filter(|id| self.data.notes.iter().any(|n| &n.id == id))
+                    .collect();
+                if targets.is_empty() {
+                    self.dialog_error = Some("Nothing to delete.".into());
+                    cx.notify();
+                    return;
+                }
+                self.delete_notes_forever(targets, window, cx);
+                self.close_dialog(cx);
+                self.restore_focus_after_dialog(window, cx);
+            }
+            DialogState::MoveNotes { ids, mode } => {
+                let valid_books: HashSet<String> =
+                    self.data.notebooks.iter().map(|b| b.id.clone()).collect();
+                let target = self.dialog_target.clone();
+                if !valid_books.contains(&target) {
+                    self.dialog_error = Some("Choose a notebook.".into());
+                    cx.notify();
+                    return;
+                }
+                let targets: Vec<String> = ids
+                    .into_iter()
+                    .filter(|id| {
+                        self.data.notes.iter().any(|n| {
+                            &n.id == id
+                                && !n.isTemplate
+                                && n.deletedAt.is_some() == (mode == MoveMode::Restore)
+                        })
+                    })
+                    .collect();
+                if targets.is_empty() {
+                    self.dialog_error = Some("Nothing to move.".into());
+                    cx.notify();
+                    return;
+                }
+                match mode {
+                    MoveMode::Move => {
+                        self.move_notes_to_book(targets, &target, window, cx)
+                    }
+                    MoveMode::Restore => {
+                        self.restore_notes(targets, Some(target), window, cx)
+                    }
+                }
+                self.close_dialog(cx);
+                self.restore_focus_after_dialog(window, cx);
+            }
+            DialogState::ResetDemo => {
+                self.data = data::seed_data();
+                self.persist();
+                self.view = View::All;
+                self.search.clear();
+                self.search_global = true;
+                let first = self
+                    .data
+                    .notes
+                    .iter()
+                    .find(|n| n.deletedAt.is_none() && !n.isTemplate)
+                    .map(|n| n.id.clone());
+                self.select_note(first, window, cx);
+                self.close_dialog(cx);
+                self.restore_focus_after_dialog(window, cx);
+                self.push_toast("Workspace reset to demo content", ToastKind::Success, cx);
+            }
+        }
+    }
+
+    fn restore_focus_after_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let body_focus = self.body_editor.read(cx).focus_handle_ref().clone();
+        let title_focus = self.title_editor.read(cx).focus_handle_ref().clone();
+        let trashed = self
+            .selected_note_id
+            .as_ref()
+            .and_then(|id| self.data.notes.iter().find(|n| &n.id == id))
+            .map(|n| n.deletedAt.is_some())
+            .unwrap_or(true);
+        window.focus(if trashed { &title_focus } else { &body_focus }, cx);
+    }
+
+    fn dialog_meta(&self, dialog: &DialogState) -> (String, String, LucideIcon, String, bool, bool) {
+        match dialog {
+            DialogState::NewNotebook { parent_id } => {
+                let subtitle = match parent_id {
+                    Some(pid) => format!("Inside {}", notebook_path(&self.data, pid)),
+                    None => "At the top level of your sidebar".to_string(),
+                };
+                (
+                    "New Notebook".into(),
+                    subtitle,
+                    LucideIcon::FolderPlus,
+                    "Create Notebook".into(),
+                    false,
+                    !self.dialog_name.trim().is_empty(),
+                )
+            }
+            DialogState::RenameNotebook { id } => {
+                let name = self
+                    .data
+                    .notebooks
+                    .iter()
+                    .find(|b| &b.id == id)
+                    .map(|b| b.name.clone())
+                    .unwrap_or_else(|| "Notebook".into());
+                (
+                    "Rename Notebook".into(),
+                    name,
+                    LucideIcon::Pencil,
+                    "Save Changes".into(),
+                    false,
+                    !self.dialog_name.trim().is_empty(),
+                )
+            }
+            DialogState::DeleteNotebook { id } => {
+                let name = self
+                    .data
+                    .notebooks
+                    .iter()
+                    .find(|b| &b.id == id)
+                    .map(|b| b.name.clone())
+                    .unwrap_or_else(|| "notebook".into());
+                (
+                    format!("Delete “{name}”?"),
+                    String::new(),
+                    LucideIcon::Trash2,
+                    "Delete Notebook".into(),
+                    true,
+                    true,
+                )
+            }
+            DialogState::NewTag => (
+                "New Tag".into(),
+                String::new(),
+                LucideIcon::Hash,
+                "Create Tag".into(),
+                false,
+                !clean_tag_name(&self.dialog_name).is_empty(),
+            ),
+            DialogState::RenameTag { id } => {
+                let name = self
+                    .data
+                    .tags
+                    .iter()
+                    .find(|t| &t.id == id)
+                    .map(|t| t.name.clone())
+                    .unwrap_or_else(|| "Tag".into());
+                (
+                    "Edit Tag".into(),
+                    name,
+                    LucideIcon::Pencil,
+                    "Save Changes".into(),
+                    false,
+                    !clean_tag_name(&self.dialog_name).is_empty(),
+                )
+            }
+            DialogState::DeleteTag { id } => {
+                let name = self
+                    .data
+                    .tags
+                    .iter()
+                    .find(|t| &t.id == id)
+                    .map(|t| t.name.clone())
+                    .unwrap_or_else(|| "tag".into());
+                (
+                    format!("Delete tag “{name}”?"),
+                    String::new(),
+                    LucideIcon::Trash2,
+                    "Delete Tag".into(),
+                    true,
+                    true,
+                )
+            }
+            DialogState::EmptyTrash => (
+                "Empty Trash?".into(),
+                String::new(),
+                LucideIcon::Trash2,
+                "Empty Trash".into(),
+                true,
+                true,
+            ),
+            DialogState::DeleteForever { ids } => {
+                let (title, label) = if ids.len() == 1 {
+                    ("Delete Note Permanently?".to_string(), "Delete Permanently".to_string())
+                } else {
+                    (
+                        format!("Delete {} Notes Permanently?", ids.len()),
+                        format!("Delete {} Notes", ids.len()),
+                    )
+                };
+                (title, String::new(), LucideIcon::TriangleAlert, label, true, true)
+            }
+            DialogState::MoveNotes { ids, mode } => {
+                let count = ids.len();
+                let title = match mode {
+                    MoveMode::Move => {
+                        if count == 1 {
+                            "Move Note to Notebook".to_string()
+                        } else {
+                            format!("Move {count} Notes")
+                        }
+                    }
+                    MoveMode::Restore => {
+                        if count == 1 {
+                            "Restore Note to Notebook".to_string()
+                        } else {
+                            format!("Restore {count} Notes")
+                        }
+                    }
+                };
+                let label = match mode {
+                    MoveMode::Move => {
+                        if count == 1 {
+                            "Move Note".to_string()
+                        } else {
+                            format!("Move {count} Notes")
+                        }
+                    }
+                    MoveMode::Restore => {
+                        if count == 1 {
+                            "Restore Note".to_string()
+                        } else {
+                            format!("Restore {count} Notes")
+                        }
+                    }
+                };
+                (
+                    title,
+                    if ids.is_empty() {
+                        String::new()
+                    } else {
+                        format!("Choose a destination for {}", self.summarize_titles(ids))
+                    },
+                    LucideIcon::FolderInput,
+                    label,
+                    false,
+                    !ids.is_empty() && !self.dialog_target.is_empty(),
+                )
+            }
+            DialogState::ResetDemo => (
+                "Reset Workspace to Demo Content?".into(),
+                String::new(),
+                LucideIcon::RotateCcw,
+                "Reset Workspace".into(),
+                true,
+                true,
+            ),
+        }
+    }
+
+    fn summarize_titles(&self, ids: &[String]) -> String {
+        let names: Vec<String> = ids
+            .iter()
+            .take(3)
+            .map(|id| format!("“{}”", self.note_title_for(id)))
+            .collect();
+        if ids.len() <= 3 {
+            names.join(", ")
+        } else {
+            format!("{} and {} more", names.join(", "), ids.len() - 3)
+        }
+    }
+
+    fn dialog_input(
+        &self,
+        id: &'static str,
+        placeholder: &str,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let focused = self.dialog_focus.is_focused(window);
+        let selected = self.dialog_all_selected && !self.dialog_name.is_empty();
+        let bg = if selected {
+            theme.accent_soft()
+        } else {
+            theme.input()
+        };
+        div()
+            .id(id)
+            .track_focus(&self.dialog_focus)
+            .on_click(cx.listener(|this, _, window, cx| {
+                window.focus(&this.dialog_focus, cx);
+                this.dialog_all_selected = false;
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(Self::dialog_key_down))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(32.))
+            .px(px(10.))
+            .rounded(px(7.))
+            .bg(bg)
+            .border_1()
+            .border_color(if focused {
+                theme.accent()
+            } else {
+                theme.border_subtle()
+            })
+            .child(if self.dialog_name.is_empty() {
+                div()
+                    .text_size(px(12.5))
+                    .text_color(theme.text_3())
+                    .child(placeholder.to_string())
+            } else {
+                div()
+                    .text_size(px(12.5))
+                    .text_color(theme.text())
+                    .child(self.dialog_name.clone())
+            })
+            .into_any_element()
+    }
+
+    fn dialog_icon_picker(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut grid = div()
+            .id("dialog-icon-grid")
+            .flex()
+            .flex_wrap()
+            .gap(px(4.))
+            .p(px(6.))
+            .rounded(px(9.))
+            .bg(theme.code())
+            .border_1()
+            .border_color(theme.border_subtle());
+        for choice in NOTEBOOK_ICON_KEYS {
+            let active = choice.key == self.dialog_icon;
+            let key = choice.key;
+            grid = grid.child(
+                div()
+                    .id(SharedString::from(format!("dialog-icon-{key}")))
+                    .size(px(30.))
+                    .rounded(px(6.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(if active {
+                        theme.accent_soft()
+                    } else {
+                        rgba(0x00000000)
+                    })
+                    .text_color(if active {
+                        theme.accent_text()
+                    } else {
+                        theme.text_2()
+                    })
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme.hover()))
+                    .child(lucide(notebook_icon(key)).size(px(16.)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.dialog_icon = key.to_string();
+                        cx.notify();
+                    })),
+            );
+        }
+        grid.into_any_element()
+    }
+
+    fn dialog_color_picker(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let mut grid = div()
+            .id("dialog-color-grid")
+            .flex()
+            .flex_wrap()
+            .gap(px(9.))
+            .p(px(2.));
+        for (_, value) in TAG_COLORS {
+            let active = value == self.dialog_color;
+            let value = value.to_string();
+            grid = grid.child(
+                div()
+                    .id(SharedString::from(format!("dialog-color-{value}")))
+                    .size(px(26.))
+                    .rounded_full()
+                    .bg(parse_hex_color(&value).unwrap_or(theme.accent()))
+                    .border_1()
+                    .border_color(if active {
+                        theme.text()
+                    } else {
+                        theme.border_subtle()
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme.hover()))
+                    .child(if active {
+                        lucide(LucideIcon::Check)
+                            .size(px(13.))
+                            .text_color(rgba(0xFFFFFFFF))
+                            .into_any_element()
+                    } else {
+                        div().into_any_element()
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.dialog_color = value.clone();
+                        cx.notify();
+                    })),
+            );
+        }
+        grid.into_any_element()
+    }
+
+    fn dialog_book_list(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut list = div()
+            .id("dialog-book-list")
+            .flex()
+            .flex_col()
+            .gap(px(1.))
+            .p(px(4.))
+            .rounded(px(9.))
+            .bg(theme.code())
+            .border_1()
+            .border_color(theme.border_subtle())
+            .overflow_y_scroll()
+            .max_h(px(270.));
+        for (depth, nb) in self.books_flat() {
+            let selected = self.dialog_target == nb.id;
+            let path = if depth > 0 {
+                notebook_path(&self.data, &nb.id)
+                    .rsplit_once(" / ")
+                    .map(|(parent, _)| parent.to_string())
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let id = nb.id.clone();
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("dialog-book-{id}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(8.))
+                    .py(px(6.))
+                    .rounded(px(6.))
+                    .pl(px(8. + depth as f32 * 14.))
+                    .bg(if selected {
+                        theme.accent_soft()
+                    } else {
+                        rgba(0x00000000)
+                    })
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme.hover()))
+                    .child(
+                        div()
+                            .size(px(13.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(if selected { theme.accent() } else { theme.border_strong() })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(if selected {
+                                lucide(LucideIcon::Check)
+                                    .size(px(10.))
+                                    .into_any_element()
+                            } else {
+                                div().into_any_element()
+                            }),
+                    )
+                    .child(lucide(nb_icon(nb)).size(px(14.)).text_color(theme.text_2()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .text_ellipsis()
+                            .text_size(px(12.5))
+                            .text_color(theme.text())
+                            .child(nb.name.clone()),
+                    )
+                    .child(if path.is_empty() {
+                        div()
+                    } else {
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(theme.text_3())
+                            .child(path)
+                    })
+                    .child(if selected {
+                        div()
+                    } else {
+                        div()
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.dialog_target = id.clone();
+                        this.dialog_error = None;
+                        cx.notify();
+                    })),
+            );
+        }
+        list.into_any_element()
+    }
+
+    fn dialog_body(
+        &self,
+        dialog: &DialogState,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let error = |theme: &Theme| -> Option<Div> {
+            self.dialog_error
+                .as_ref()
+                .map(|msg| {
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.danger_text())
+                        .child(msg.clone())
+                })
+        };
+        match dialog {
+            DialogState::NewNotebook { .. } | DialogState::RenameNotebook { .. } => {
+                let mut body = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_3())
+                                    .child("NAME"),
+                            )
+                            .child(self.dialog_input(
+                                "dialog-name-input",
+                                "e.g. Reading list",
+                                theme,
+                                window,
+                                cx,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_3())
+                                    .child("ICON"),
+                            )
+                            .child(self.dialog_icon_picker(theme, cx)),
+                    );
+                if let Some(err) = error(theme) {
+                    body = body.child(err);
+                }
+                body.into_any_element()
+            }
+            DialogState::NewTag | DialogState::RenameTag { .. } => {
+                let mut body = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_3())
+                                    .child("NAME"),
+                            )
+                            .child(self.dialog_input(
+                                "dialog-tag-name-input",
+                                "e.g. research",
+                                theme,
+                                window,
+                                cx,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_3())
+                                    .child("COLOR"),
+                            )
+                            .child(self.dialog_color_picker(theme, cx)),
+                    );
+                if let Some(err) = error(theme) {
+                    body = body.child(err);
+                }
+                body.into_any_element()
+            }
+            DialogState::DeleteNotebook { id } => {
+                let Some(nb) = self.data.notebooks.iter().find(|b| &b.id == id) else {
+                    return div().into_any_element();
+                };
+                let ids = search::notebook_tree_ids(&self.data.notebooks, &nb.id);
+                let child_count = ids.len().saturating_sub(1);
+                let note_count = self
+                    .data
+                    .notes
+                    .iter()
+                    .filter(|n| !n.isTemplate && ids.contains(&n.bookId))
+                    .count();
+                let template_count = self
+                    .data
+                    .notes
+                    .iter()
+                    .filter(|n| n.isTemplate && ids.contains(&n.bookId))
+                    .count();
+                let remaining: Vec<&data::Notebook> = self
+                    .data
+                    .notebooks
+                    .iter()
+                    .filter(|b| !ids.contains(&b.id))
+                    .collect();
+                let fallback: Option<String> = nb
+                    .parentId
+                    .as_deref()
+                    .filter(|p| remaining.iter().any(|b| b.id == *p))
+                    .map(|p| p.to_string())
+                    .or_else(|| remaining.iter().find(|b| b.parentId.is_none()).map(|b| b.id.clone()))
+                    .or_else(|| remaining.first().map(|b| b.id.clone()));
+                let fallback_name = fallback
+                    .and_then(|f| {
+                        self.data
+                            .notebooks
+                            .iter()
+                            .find(|b| b.id == f)
+                            .map(|b| b.name.clone())
+                    })
+                    .unwrap_or_else(|| "a notebook".into());
+                let mut text = String::new();
+                if child_count > 0 {
+                    text.push_str(&format!(
+                        "This also deletes {child_count} nested {}. ",
+                        if child_count == 1 { "notebook" } else { "notebooks" }
+                    ));
+                }
+                if note_count > 0 {
+                    text.push_str(&format!(
+                        "Its {note_count} {} will not be deleted — they move to “{fallback_name}”.",
+                        if note_count == 1 { "note" } else { "notes" }
+                    ));
+                } else {
+                    text.push_str("The notebook is empty, so no notes are affected.");
+                }
+                if template_count > 0 {
+                    text.push_str(&format!(
+                        " {} custom {} will move to the default notebook.",
+                        template_count,
+                        if template_count == 1 { "template" } else { "templates" }
+                    ));
+                }
+                div()
+                    .text_size(px(13.))
+                    .line_height(relative(1.6))
+                    .text_color(theme.text_2())
+                    .child(text)
+                    .into_any_element()
+            }
+            DialogState::DeleteTag { id } => {
+                let count = self
+                    .data
+                    .notes
+                    .iter()
+                    .filter(|n| !n.isTemplate && n.tags.iter().any(|t| t == id))
+                    .count();
+                div()
+                    .text_size(px(13.))
+                    .line_height(relative(1.6))
+                    .text_color(theme.text_2())
+                    .child(format!(
+                        "The tag is removed from {} {}. The notes themselves are kept.",
+                        count,
+                        if count == 1 { "note" } else { "notes" }
+                    ))
+                    .into_any_element()
+            }
+            DialogState::EmptyTrash => {
                 let count = self
                     .data
                     .notes
                     .iter()
                     .filter(|n| n.deletedAt.is_some() && !n.isTemplate)
                     .count();
-                (
-                    "Empty Trash?".to_string(),
-                    format!(
-                        "All {count} note{} in Trash will be removed permanently and cannot be recovered.",
+                div()
+                    .text_size(px(13.))
+                    .line_height(relative(1.6))
+                    .text_color(theme.text_2())
+                    .child(format!(
+                        "All {count} note{} in Trash will be deleted permanently. This cannot be undone.",
                         if count == 1 { "" } else { "s" }
-                    ),
-                    "Empty Trash".to_string(),
-                )
+                    ))
+                    .into_any_element()
             }
-            ConfirmDialog::DeleteForever(ids) => {
-                if ids.len() == 1 {
-                    let title = self
-                        .data
-                        .notes
-                        .iter()
-                        .find(|n| n.id == ids[0])
-                        .map(|n| {
-                            if n.title.trim().is_empty() {
-                                "Untitled".to_string()
-                            } else {
-                                n.title.clone()
-                            }
-                        })
-                        .unwrap_or_else(|| "this note".into());
-                    (
-                        "Delete permanently?".to_string(),
-                        format!(
-                            "“{title}” will be removed from Trash and cannot be recovered."
-                        ),
-                        "Delete Forever".to_string(),
+            DialogState::DeleteForever { ids } => {
+                let targets: Vec<String> = ids
+                    .iter()
+                    .filter(|id| self.data.notes.iter().any(|n| &n.id == *id))
+                    .cloned()
+                    .collect();
+                let count = targets.len();
+                let text = if count == 1 {
+                    format!(
+                        "“{}” will be gone for good. This cannot be undone.",
+                        self.note_title_for(&ids[0])
                     )
                 } else {
-                    (
-                        format!("Delete {} notes permanently?", ids.len()),
-                        "These notes will be removed from Trash and cannot be recovered."
-                            .to_string(),
-                        format!("Delete {} Notes", ids.len()),
+                    format!(
+                        "These {count} notes will be gone for good. This cannot be undone."
                     )
+                };
+                let mut body = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .line_height(relative(1.6))
+                            .text_color(theme.text_2())
+                            .child(text),
+                    );
+                if count > 1 {
+                    let mut list = div()
+                        .id("dialog-note-list")
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .px(px(12.))
+                        .py(px(8.))
+                        .max_h(px(140.))
+                        .overflow_y_scroll()
+                        .rounded(px(8.))
+                        .bg(theme.code())
+                        .border_1()
+                        .border_color(theme.border_subtle())
+                        .text_size(px(12.5))
+                        .line_height(relative(1.6))
+                        .text_color(theme.text_2());
+                    for (i, id) in targets.iter().take(6).enumerate() {
+                        let title = self.note_title_for(id);
+                        list = list.child(
+                            div().child(title)
+                                .id(SharedString::from(format!("dialog-target-note-{i}"))),
+                        );
+                    }
+                    if count > 6 {
+                        list = list.child(
+                            div()
+                                .text_color(theme.text_3())
+                                .child(format!("…and {} more", count - 6)),
+                        );
+                    }
+                    body = body.child(list);
+                }
+                body.into_any_element()
+            }
+            DialogState::MoveNotes { ids, mode } => {
+                let count = ids.len();
+                let list = self.dialog_book_list(theme, cx);
+                let mut body = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(list);
+                let target_name = self
+                    .data
+                    .notebooks
+                    .iter()
+                    .find(|b| b.id == self.dialog_target)
+                    .map(|b| notebook_path(&self.data, &b.id))
+                    .unwrap_or_else(|| "notebook".into());
+                if *mode == MoveMode::Move {
+                    body = body.child(
+                        div()
+                            .text_size(px(12.))
+                            .line_height(relative(1.55))
+                            .text_color(theme.text_3())
+                            .child(format!(
+                                "The notes will be filed under “{target_name}”."
+                            )),
+                        );
+                } else {
+                    body = body.child(
+                        div()
+                            .text_size(px(12.))
+                            .line_height(relative(1.55))
+                            .text_color(theme.text_3())
+                            .child(format!(
+                                "{count} {} selected. Choose where they should live.",
+                                if count == 1 { "note is" } else { "notes are" }
+                            )),
+                        );
+                }
+                body.into_any_element()
+            }
+            DialogState::ResetDemo => div()
+                .text_size(px(13.))
+                .line_height(relative(1.6))
+                .text_color(theme.text_2())
+                .child(
+                    "Every notebook, tag, note and custom template in this workspace will be replaced by the original sample content. Your preferences are reset too. This cannot be undone.",
+                )
+                .into_any_element(),
+        }
+    }
+
+    fn render_tag_editor(
+        &self,
+        note: &Note,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let note_id = note.id.clone();
+        let attached: Vec<data::Tag> = note
+            .tags
+            .iter()
+            .filter_map(|id| self.data.tags.iter().find(|t| &t.id == id).cloned())
+            .collect();
+        let mut row = div()
+            .relative()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap(px(3.));
+        for tag in &attached {
+            let color = parse_hex_color(&tag.color).unwrap_or(theme.accent());
+            let tag_id = tag.id.clone();
+            let name = tag.name.clone();
+            let remove_note = note_id.clone();
+            row = row.child(
+                div()
+                    .h(px(22.))
+                    .pl(px(8.))
+                    .pr(px(3.))
+                    .rounded(px(6.))
+                    .bg(color)
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgba(0xFFFFFFFF))
+                    .child(name)
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("tag-remove-{}", tag.id)))
+                            .size(px(15.))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgba(0x00000044)))
+                            .child(lucide(LucideIcon::X).size(px(11.)).text_color(rgba(0xFFFFFFCC)))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.remove_tag_from_note(&remove_note, &tag_id, window, cx);
+                            })),
+                    ),
+            );
+        }
+        row = row.child(
+            div()
+                .id("meta-add-tag")
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .h(px(24.))
+                .px(px(7.))
+                .rounded(px(6.))
+                .text_size(px(12.))
+                .text_color(theme.text_2())
+                .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+                .child(lucide(LucideIcon::Plus).size(px(13.)))
+                .when(note.tags.is_empty(), |el| el.child("Tag"))
+                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    this.open_tag_popover_at(event.position(), window, cx);
+                })),
+        );
+        let mut editor = div().relative().child(row);
+        if self.tag_popover_open && self.selected_note_id.as_deref() == Some(note.id.as_str()) {
+            let pos = self.tag_popover_pos;
+            let popover = self.render_tag_popover(theme, cx);
+            editor = editor.child(
+                deferred(anchored()
+                    .position(pos)
+                    .offset(point(px(0.), px(8.)))
+                    .child(popover))
+                .with_priority(1),
+            );
+        }
+        editor.into_any_element()
+    }
+
+    fn open_tag_popover_at(
+        &mut self,
+        pos: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.tag_popover_pos = pos;
+        self.tag_popover_query.clear();
+        self.tag_popover_active = 0;
+        self.tag_popover_open = true;
+        window.focus(&self.tag_popover_focus, cx);
+        cx.notify();
+    }
+
+    fn close_tag_popover(&mut self, cx: &mut Context<Self>) {
+        self.tag_popover_open = false;
+        self.tag_popover_query.clear();
+        self.tag_popover_active = 0;
+        cx.notify();
+    }
+
+    fn tag_popover_tags(&self) -> Vec<data::Tag> {
+        let Some(note_id) = self.selected_note_id.clone() else {
+            return Vec::new();
+        };
+        let Some(note) = self
+            .data
+            .notes
+            .iter()
+            .find(|n| n.id == note_id && n.deletedAt.is_none())
+        else {
+            return Vec::new();
+        };
+        let query = clean_tag_name(&self.tag_popover_query).to_lowercase();
+        self.data
+            .tags
+            .iter()
+            .filter(|t| !note.tags.contains(&t.id))
+            .filter(|t| query.is_empty() || t.name.to_lowercase().contains(&query))
+            .take(8)
+            .cloned()
+            .collect()
+    }
+
+    fn tag_popover_can_create(&self) -> bool {
+        let query = clean_tag_name(&self.tag_popover_query);
+        !query.is_empty()
+            && !self
+                .data
+                .tags
+                .iter()
+                .any(|t| t.name.eq_ignore_ascii_case(&query))
+    }
+
+    fn commit_tag_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(note_id) = self.selected_note_id.clone() else {
+            self.close_tag_popover(cx);
+            return;
+        };
+        let query = clean_tag_name(&self.tag_popover_query);
+        if query.is_empty() {
+            return;
+        }
+        let tags = self.tag_popover_tags();
+        let chosen = if !tags.is_empty() {
+            tags.get(self.tag_popover_active.min(tags.len() - 1))
+                .map(|t| t.id.clone())
+        } else if self.tag_popover_can_create() {
+            self.create_tag(
+                &query,
+                &TAG_COLORS[self.data.tags.len() % TAG_COLORS.len()].1,
+            )
+        } else {
+            None
+        };
+        if let Some(id) = chosen {
+            self.add_tag_to_note(&note_id, &id);
+            self.close_tag_popover(cx);
+            let focus = self.body_editor.read(cx).focus_handle_ref().clone();
+            window.focus(&focus, cx);
+        }
+    }
+
+    fn commit_tag_popover_color(
+        &mut self,
+        name: &str,
+        color: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let query = clean_tag_name(name);
+        if query.is_empty() {
+            self.close_tag_popover(cx);
+            return;
+        }
+        let Some(note_id) = self.selected_note_id.clone() else {
+            self.close_tag_popover(cx);
+            return;
+        };
+        if let Some(id) = self.create_tag(&query, color) {
+            self.add_tag_to_note(&note_id, &id);
+            self.close_tag_popover(cx);
+            self.push_toast(format!("Tag “{query}” created"), ToastKind::Success, cx);
+            let focus = self.body_editor.read(cx).focus_handle_ref().clone();
+            window.focus(&focus, cx);
+        }
+    }
+
+    fn tag_popover_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ks = &event.keystroke;
+        match ks.key.as_str() {
+            "escape" => self.close_tag_popover(cx),
+            "enter" => self.commit_tag_popover(window, cx),
+            "arrow_down" | "down" => {
+                let count = self.tag_popover_tags().len()
+                    + usize::from(self.tag_popover_can_create());
+                if count == 0 {
+                    return;
+                }
+                self.tag_popover_active = (self.tag_popover_active + 1) % count;
+                cx.notify();
+            }
+            "arrow_up" | "up" => {
+                let count = self.tag_popover_tags().len()
+                    + usize::from(self.tag_popover_can_create());
+                if count == 0 {
+                    return;
+                }
+                self.tag_popover_active = (self.tag_popover_active + count - 1) % count;
+                cx.notify();
+            }
+            "backspace" => {
+                self.tag_popover_query.pop();
+                self.tag_popover_active = 0;
+                cx.notify();
+            }
+            _ => {
+                let command = ks.modifiers.platform || ks.modifiers.control;
+                if command && ks.key == "v" {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                        self.tag_popover_query
+                            .push_str(&text.replace(['\n', '\r'], " "));
+                        self.tag_popover_active = 0;
+                        cx.notify();
+                    }
+                    return;
+                }
+                if command || ks.modifiers.alt {
+                    return;
+                }
+                if let Some(text) = &ks.key_char {
+                    self.tag_popover_query.push_str(text);
+                    self.tag_popover_active = 0;
+                    cx.notify();
                 }
             }
+        }
+    }
+
+    fn render_tag_popover(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let tags = self.tag_popover_tags();
+        let can_create = self.tag_popover_can_create();
+        let active = self.tag_popover_active.min(tags.len().saturating_sub(1));
+        let mut popover = div()
+            .id("tag-popover")
+            .track_focus(&self.tag_popover_focus)
+            .on_key_down(cx.listener(Self::tag_popover_key_down))
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_tag_popover(cx)))
+            .flex()
+            .flex_col()
+            .gap(px(1.))
+            .w(px(264.))
+            .p(px(6.))
+            .rounded(px(10.))
+            .bg(theme.elevated())
+            .border_1()
+            .border_color(theme.border_strong())
+            .shadow_lg()
+            .occlude();
+        popover = popover.child(
+            div()
+                .id("tag-popover-input")
+                .track_focus(&self.tag_popover_focus)
+                .flex()
+                .items_center()
+                .h(px(30.))
+                .px(px(8.))
+                .rounded(px(6.))
+                .bg(theme.input())
+                .border_1()
+                .border_color(theme.border_subtle())
+                .text_size(px(12.5))
+                .text_color(if self.tag_popover_query.is_empty() {
+                    theme.text_3()
+                } else {
+                    theme.text()
+                })
+                .child(if self.tag_popover_query.is_empty() {
+                    "Find or create a tag…".to_string()
+                } else {
+                    self.tag_popover_query.clone()
+                }),
+        );
+        if tags.is_empty() && !can_create {
+            popover = popover.child(
+                div()
+                    .px(px(8.))
+                    .py(px(8.))
+                    .text_size(px(12.))
+                    .text_color(theme.text_3())
+                    .child(if self.tag_popover_query.trim().is_empty() {
+                        "No more tags — type to create one".to_string()
+                    } else {
+                        "Tag already added".to_string()
+                    }),
+            );
+        }
+        for (i, tag) in tags.iter().enumerate() {
+            let selected = i == active;
+            let id = tag.id.clone();
+            popover = popover.child(
+                div()
+                    .id(SharedString::from(format!("tag-popover-item-{i}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .px(px(8.))
+                    .py(px(5.))
+                    .rounded(px(6.))
+                    .bg(if selected {
+                        theme.accent_soft()
+                    } else {
+                        rgba(0x00000000)
+                    })
+                    .text_size(px(12.5))
+                    .text_color(theme.text())
+                    .child(
+                        div()
+                            .w(px(9.))
+                            .h(px(9.))
+                            .rounded_full()
+                            .bg(parse_hex_color(&tag.color).unwrap_or(theme.accent())),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .text_ellipsis()
+                            .child(tag.name.clone()),
+                    )
+                    .child(if selected {
+                        lucide(LucideIcon::Check)
+                            .size(px(13.))
+                            .text_color(theme.accent_text())
+                            .into_any_element()
+                    } else {
+                        div().into_any_element()
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let note_id = this.selected_note_id.clone().unwrap_or_default();
+                        this.add_tag_to_note(&note_id, &id);
+                        this.close_tag_popover(cx);
+                        let focus = this.body_editor.read(cx).focus_handle_ref().clone();
+                        window.focus(&focus, cx);
+                    })),
+            );
+        }
+        if can_create {
+            let query = clean_tag_name(&self.tag_popover_query);
+            let index = tags.len();
+            popover = popover.child(
+                div()
+                    .id(SharedString::from(format!("tag-popover-create-{index}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .px(px(8.))
+                    .py(px(5.))
+                    .rounded(px(6.))
+                    .bg(if index == active {
+                        theme.accent_soft()
+                    } else {
+                        rgba(0x00000000)
+                    })
+                    .text_size(px(12.5))
+                    .text_color(theme.text())
+                    .child(
+                        lucide(LucideIcon::Plus)
+                            .size(px(13.))
+                            .text_color(theme.accent_text()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .text_ellipsis()
+                            .child(format!("Create “{query}”")),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.commit_tag_popover(window, cx);
+                    })),
+            );
+            popover = popover.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(5.))
+                    .px(px(4.))
+                    .py(px(3.))
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(theme.text_3())
+                            .child("Create with color"),
+                    ),
+            );
+            for (_, value) in TAG_COLORS {
+                let color = value.to_string();
+                let name = query.clone();
+                popover = popover.child(
+                    div()
+                        .id(SharedString::from(format!("tag-popover-swatch-{color}")))
+                        .size(px(18.))
+                        .rounded_full()
+                        .bg(parse_hex_color(&color).unwrap_or(theme.accent()))
+                        .border_1()
+                        .border_color(theme.border_subtle())
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme.hover_strong()))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.commit_tag_popover_color(&name, &color, window, cx);
+                        })),
+                );
+            }
+        }
+        popover = popover.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .px(px(4.))
+                .py(px(4.))
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(theme.text_3())
+                        .child("↵ add · esc close"),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.accent_text())
+                        .id("tag-popover-manage")
+                        .cursor_pointer()
+                        .hover(|s| s.underline())
+                        .child("Manage tags…")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.close_tag_popover(cx);
+                            this.open_dialog(DialogState::NewTag, window, cx);
+                        })),
+                ),
+        );
+        popover.into_any_element()
+    }
+
+    fn render_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.current_theme();
+        let Some(dialog) = self.dialog.clone() else {
+            return div();
         };
+        let (heading, subtitle, icon, submit_label, danger, disabled) =
+            self.dialog_meta(&dialog);
+        let body = self.dialog_body(&dialog, &theme, window, cx);
+        let cancel_id = "dialog-cancel";
+        let submit_id = "dialog-submit";
         div()
             .absolute()
             .top(px(0.))
@@ -4319,48 +6554,118 @@ impl InkwellShell {
             .flex()
             .items_center()
             .justify_center()
+            .p(px(24.))
             .bg(rgba(0x00000080))
             .occlude()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.close_dialog(cx);
+            }))
             .child(
                 div()
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        this.confirm_dialog = None;
-                        cx.notify();
-                    }))
-                    .w(px(380.))
-                    .p(px(20.))
-                    .rounded(px(12.))
+                    .id("dialog-card")
+                    .w(px(460.))
+                    .max_w_full()
+                    .flex()
+                    .flex_col()
                     .bg(theme.elevated())
                     .border_1()
                     .border_color(theme.border())
                     .shadow_lg()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
+                    .rounded(px(14.))
+                    .overflow_hidden()
                     .child(
                         div()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.text())
-                            .child(heading),
+                            .flex_none()
+                            .flex()
+                            .items_start()
+                            .gap(px(11.))
+                            .px(px(20.))
+                            .py(px(16.))
+                            .child(
+                                div()
+                                    .size(px(30.))
+                                    .rounded(px(8.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(theme.hover())
+                                    .text_color(if danger {
+                                        theme.danger_text()
+                                    } else {
+                                        theme.text_2()
+                                    })
+                                    .child(lucide(icon).size(px(17.))),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.))
+                                            .child(
+                                                div()
+                                                    .text_size(px(15.))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .line_height(relative(1.35))
+                                                    .text_color(theme.text())
+                                                    .child(heading),
+                                            )
+                                            .child(if subtitle.is_empty() {
+                                                div()
+                                            } else {
+                                                div()
+                                                    .text_size(px(12.))
+                                                    .line_height(relative(1.45))
+                                                    .text_color(theme.text_3())
+                                                    .child(subtitle)
+                                            }),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("dialog-close")
+                                    .size(px(26.))
+                                    .rounded(px(6.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(theme.text_3())
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+                                    .child(lucide(LucideIcon::X).size(px(15.)))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.close_dialog(cx);
+                                    })),
+                            ),
                     )
                     .child(
                         div()
-                            .text_size(px(13.))
-                            .line_height(relative(1.5))
-                            .text_color(theme.text_2())
-                            .child(body_text),
+                            .id("dialog-body")
+                            .flex_none()
+                            .overflow_y_scroll()
+                            .px(px(20.))
+                            .py(px(4.))
+                            .child(body),
                     )
                     .child(
                         div()
-                            .mt(px(10.))
+                            .flex_none()
                             .flex()
                             .items_center()
                             .justify_end()
+                            .flex_wrap()
                             .gap(px(8.))
+                            .px(px(20.))
+                            .py(px(16.))
                             .child(
                                 div()
-                                    .id("confirm-cancel")
+                                    .id(cancel_id)
                                     .h(px(32.))
                                     .px(px(13.))
                                     .rounded(px(7.))
@@ -4371,39 +6676,144 @@ impl InkwellShell {
                                     .flex()
                                     .items_center()
                                     .cursor_pointer()
+                                    .hover(|s| s.bg(theme.hover_strong()))
                                     .child("Cancel")
-                                    .on_click(cx.listener(|this, _, _window, cx| {
-                                        this.confirm_dialog = None;
-                                        cx.notify();
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.close_dialog(cx);
                                     })),
                             )
                             .child(
                                 div()
-                                    .id("confirm-delete-forever")
+                                    .id(submit_id)
                                     .h(px(32.))
                                     .px(px(13.))
                                     .rounded(px(7.))
-                                    .bg(theme.danger())
+                                    .bg(if danger { theme.danger() } else { theme.accent() })
                                     .text_size(px(13.))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgba(0xFFFFFFFF))
+                                    .text_color(if danger { rgba(0xFFFFFFFF) } else { theme.accent_contrast() })
                                     .flex()
                                     .items_center()
                                     .cursor_pointer()
-                                    .child(confirm_label)
+                                    .opacity(if disabled { 0.5 } else { 1.0 })
+                                    .hover(|s| {
+                                        if !disabled {
+                                            if danger {
+                                                s.bg(theme.danger())
+                                            } else {
+                                                s.bg(theme.accent())
+                                            }
+                                        } else {
+                                            s
+                                        }
+                                    })
+                                    .child(submit_label)
                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                        match &dialog {
-                                            ConfirmDialog::EmptyTrash => {
-                                                this.empty_trash(window, cx);
-                                            }
-                                            ConfirmDialog::DeleteForever(ids) => {
-                                                this.delete_notes_forever(ids.clone(), window, cx);
-                                            }
+                                        if !disabled {
+                                            this.submit_dialog(window, cx);
                                         }
                                     })),
                             ),
                     ),
             )
+    }
+
+    fn render_toasts(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.current_theme();
+        if self.toasts.is_empty() {
+            return div().into_any_element();
+        }
+        let mut stack = div()
+            .absolute()
+            .right(px(16.))
+            .bottom(px(16.))
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap(px(8.))
+            .max_w(px(380.));
+        for toast in &self.toasts {
+            let id = toast.id;
+            let message = toast.message.clone();
+            let icon = match toast.kind {
+                ToastKind::Success => LucideIcon::CircleCheck,
+                ToastKind::Error => LucideIcon::TriangleAlert,
+                ToastKind::Info => LucideIcon::Info,
+            };
+            let color = match toast.kind {
+                ToastKind::Success => theme.success(),
+                ToastKind::Error => theme.danger_text(),
+                ToastKind::Info => theme.text_2(),
+            };
+            let mut toast_element = div()
+                .id(format!("toast-{id}"))
+                .flex()
+                .items_center()
+                .gap(px(9.))
+                .px(px(12.))
+                .py(px(8.))
+                .rounded(px(10.))
+                .bg(theme.elevated())
+                .border_1()
+                .border_color(theme.border())
+                .shadow_md()
+                .child(lucide(icon).size(px(16.)).flex_shrink_0().text_color(color))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .text_size(px(12.5))
+                        .line_height(relative(1.4))
+                        .text_color(theme.text())
+                        .child(message),
+                )
+                .on_mouse_down_out(cx.listener(move |this, _, _, cx| {
+                    this.dismiss_toast(id, cx);
+                }));
+            let toast_action: Option<(String, ToastAction)> = toast.action.clone();
+            if let Some((label, action)) = toast_action {
+                let id_action = id;
+                let payload = action;
+                toast_element = toast_element.child(
+                    div()
+                        .id("toast-action")
+                        .h(px(24.))
+                        .px(px(9.))
+                        .rounded(px(6.))
+                        .bg(theme.accent_soft())
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.accent_text())
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme.hover_strong()))
+                        .child(label)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.dismiss_toast(id_action, cx);
+                            this.run_toast_action(payload.clone(), window, cx);
+                        })),
+                );
+            }
+            toast_element = toast_element.child(
+                div()
+                    .id("toast-close")
+                    .size(px(20.))
+                    .rounded(px(5.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(theme.text_3())
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+                    .child(lucide(LucideIcon::X).size(px(13.)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.dismiss_toast(id, cx);
+                    })),
+            );
+            stack = stack.child(toast_element);
+        }
+        stack.into_any_element()
     }
 }
 
@@ -4457,9 +6867,10 @@ impl Render for InkwellShell {
         if self.palette_open {
             root = root.child(self.render_palette(cx));
         }
-        if self.confirm_dialog.is_some() {
-            root = root.child(self.render_confirm_delete(cx));
+        if self.dialog.is_some() {
+            root = root.child(self.render_dialog(window, cx));
         }
+        root = root.child(self.render_toasts(cx));
         root
     }
 }
