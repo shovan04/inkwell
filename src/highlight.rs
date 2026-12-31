@@ -42,6 +42,7 @@ pub enum SyntaxKind {
     Invalid,
     Quote,
     Code,
+    Highlight,
 }
 
 impl SyntaxKind {
@@ -70,6 +71,7 @@ impl SyntaxKind {
             SyntaxKind::Invalid => theme.syntax.invalid,
             SyntaxKind::Quote => theme.text_2(),
             SyntaxKind::Code => theme.syntax.variable,
+            SyntaxKind::Highlight => theme.text(),
         }
     }
 }
@@ -108,7 +110,7 @@ struct Flags {
 
 fn syntax_set() -> &'static SyntaxSet {
     static SET: OnceLock<SyntaxSet> = OnceLock::new();
-    SET.get_or_init(SyntaxSet::load_defaults_newlines)
+    SET.get_or_init(two_face::syntax::extra_newlines)
 }
 
 fn kind_for_stack(stack: &ScopeStack) -> SyntaxKind {
@@ -200,7 +202,14 @@ fn kind_for_stack(stack: &ScopeStack) -> SyntaxKind {
 /// start of `code`.
 pub fn highlight_code_spans(code: &str, lang: &str) -> Vec<Span> {
     let ss = syntax_set();
-    let syntax = if lang.trim().is_empty() {
+    let lang = lang.trim().to_ascii_lowercase();
+    let lang = match lang.as_str() {
+        "typescript" | "ts" => "ts",
+        "typescriptreact" | "tsx" => "tsx",
+        "javascript" | "js" => "js",
+        other => other,
+    };
+    let syntax = if lang.is_empty() {
         ss.find_syntax_plain_text()
     } else {
         ss.find_syntax_by_token(lang)
@@ -292,6 +301,22 @@ fn inline_scan(s: &str, base: usize, flags: Flags, out: &mut Vec<Span>) {
         if b == b'\\' && i + 1 < s.len() {
             let next_len = rest[1..].chars().next().map(|c| c.len_utf8()).unwrap_or(0);
             i += 1 + next_len;
+            continue;
+        }
+
+        // Highlight markers remain visible in the editor, with a background
+        // only on the enclosed text, matching the preview.
+        if rest.starts_with("==") && let Some(end) = rest[2..].find("==") {
+            flush_plain(s, plain_start, i, base, flags, out);
+            let mut marker = flags;
+            marker.kind = Some(SyntaxKind::Punctuation);
+            push_span(out, base + i..base + i + 2, SyntaxKind::Punctuation, marker);
+            let mut marked = flags;
+            marked.kind = Some(SyntaxKind::Highlight);
+            push_span(out, base + i + 2..base + i + 2 + end, SyntaxKind::Highlight, marked);
+            push_span(out, base + i + 2 + end..base + i + 4 + end, SyntaxKind::Punctuation, marker);
+            i += end + 4;
+            plain_start = i;
             continue;
         }
 
@@ -772,5 +797,20 @@ mod tests {
     fn highlight_code_spans_never_panics_on_unknown_lang() {
         let spans = highlight_code_spans("let x = 1;\n", "not-a-language");
         assert!(!spans.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod typescript_tests {
+    use super::*;
+
+    #[test]
+    fn typescript_fences_use_typescript_scopes() {
+        let code = "interface Note { title: string }\nconst count: number = 42;\n";
+        for language in ["typescript", "ts", "TS"] {
+            let spans = highlight_code_spans(code, language);
+            assert!(spans.iter().any(|s| matches!(s.kind, SyntaxKind::Keyword | SyntaxKind::Type) && &code[s.range.clone()] == "interface"), "{language}: {spans:?}");
+            assert!(spans.iter().any(|s| s.kind == SyntaxKind::Number && &code[s.range.clone()] == "42"), "{language}: {spans:?}");
+        }
     }
 }

@@ -10,6 +10,7 @@ mod notes;
 mod sidebar;
 mod note_list;
 mod markdown;
+mod rich_preview;
 mod editor_view;
 mod overlays;
 mod settings;
@@ -959,7 +960,9 @@ struct InkwellShell {
     tag_popover_query: String,
     tag_popover_active: usize,
     tag_popover_pos: Point<Pixels>,
-    tag_popover_focus: FocusHandle,
+    tag_editor: Entity<TextEditor>,
+    last_backup: Option<i64>,
+    backup_error: Option<String>,
     menu: Option<AppMenu>,
     menu_active: Option<usize>,
     menu_focus: FocusHandle,
@@ -986,6 +989,8 @@ struct InkwellShell {
     title_editor: Entity<TextEditor>,
     body_editor: Entity<TextEditor>,
     preview_cache: Option<(String, Vec<Block>)>,
+    preview_scroll: ScrollHandle,
+    diagram_zoom: HashMap<u64, f32>,
     palette_open: bool,
     palette_query: String,
     palette_selected: usize,
@@ -1111,7 +1116,7 @@ impl InkwellShell {
         let search_focus = cx.focus_handle();
         let list_focus = cx.focus_handle();
         let dialog_focus = cx.focus_handle();
-        let tag_popover_focus = cx.focus_handle();
+
         let menu_focus = cx.focus_handle();
         let settings_focus = cx.focus_handle();
         let template_picker_focus = cx.focus_handle();
@@ -1181,6 +1186,20 @@ impl InkwellShell {
         title_config.read_only = read_only;
         let title_editor = cx.new(|cx| TextEditor::new(title_config, title, cx));
 
+        let mut tag_config = EditorConfig::title(theme::find(&data.settings.themeId).unwrap_or_else(|| theme::find("midnight").unwrap()), None);
+        tag_config.font_size = px(12.5);
+        tag_config.line_height = px(20.);
+        tag_config.font_weight = FontWeight::NORMAL;
+        tag_config.placeholder = "Find or create a tag…".into();
+        let tag_editor = cx.new(|cx| TextEditor::new(tag_config, "", cx));
+        let tag_sub = cx.observe(&tag_editor, |this, editor, cx| {
+            let query = editor.read(cx).content().to_string();
+            if this.tag_popover_open && this.tag_popover_query != query {
+                this.tag_popover_query = query;
+                this.tag_popover_active = 0;
+                cx.notify();
+            }
+        });
         let title_sub = cx.observe(&title_editor, |this, editor, cx| {
             this.on_title_changed(editor, cx);
         });
@@ -1194,6 +1213,14 @@ impl InkwellShell {
             window.focus(&root_focus, cx);
         }
 
+        // The task uses a weak entity reference and stops when the window closes.
+        cx.spawn(async move |this, cx| {
+            loop {
+                if this.update(cx, |shell, cx| shell.check_automatic_backup(cx)).is_err() { break; }
+                cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
+            }
+        }).detach();
+
         Self {
             data,
             view: initial_view,
@@ -1206,6 +1233,8 @@ impl InkwellShell {
             title_editor,
             body_editor,
             preview_cache: None,
+            preview_scroll: ScrollHandle::new(),
+            diagram_zoom: HashMap::new(),
             dialog: None,
             dialog_name: String::new(),
             dialog_icon: String::new(),
@@ -1220,7 +1249,9 @@ impl InkwellShell {
             tag_popover_query: String::new(),
             tag_popover_active: 0,
             tag_popover_pos: point(px(0.), px(0.)),
-            tag_popover_focus,
+            tag_editor,
+            last_backup: crate::persist::latest_snapshot(),
+            backup_error: None,
             menu: None,
             menu_active: None,
             menu_focus,
@@ -1257,7 +1288,7 @@ impl InkwellShell {
             caret_scroll_pending: false,
             last_caret_key: (0, 0, 0, 0),
             root_focus,
-            _subscriptions: vec![title_sub, body_sub],
+            _subscriptions: vec![title_sub, body_sub, tag_sub],
         }
     }
 
@@ -1361,7 +1392,8 @@ impl InkwellShell {
         }
         let offset = self.editor_scroll.offset();
         let margin = px(12.);
-        let visible_top = viewport.top() + offset.y;
+        // Caret geometry is already in window coordinates, including scrolling.
+        let visible_top = viewport.top();
         let visible_bottom = viewport.bottom() - margin;
         if caret.y >= visible_top + margin && caret.y + line_height <= visible_bottom {
             self.caret_scroll_pending = false;
@@ -1701,18 +1733,16 @@ fn bind_shortcuts(cx: &mut App) {
     // Note list / browsing (only when not editing).
     bind_mod!(cx, ShortcutId::Pin, "p", shift);
     bind_mod!(cx, ShortcutId::Duplicate, "d");
-    // The macOS keymap (see Settings > Keymap) documents:
-    //   ⌘⌫  -> Move to Trash
-    //   ⌥⌘⌫ -> Delete permanently (Trash only)
-    // macOS reports the Delete/Backspace key as `backspace`, so those
-    // combinations are spelled `cmd-backspace` and `cmd-alt-backspace`.
-    if cfg!(target_os = "macos") {
-        bind_run(cx, ShortcutId::Trash, "cmd-backspace");
-        bind_run(cx, ShortcutId::DeletePermanently, "cmd-alt-backspace");
+    // Note deletion shortcuts must never run while a text editor has focus.
+    let (trash_key, delete_key) = if cfg!(target_os = "macos") {
+        ("cmd-backspace", "cmd-alt-backspace")
     } else {
-        bind_run(cx, ShortcutId::Trash, "ctrl-backspace");
-        bind_run(cx, ShortcutId::DeletePermanently, "ctrl-alt-backspace");
-    }
+        ("ctrl-backspace", "ctrl-alt-backspace")
+    };
+    cx.bind_keys([
+        KeyBinding::new(trash_key, RunShortcut { id: ShortcutId::Trash }, Some("!Editor")),
+        KeyBinding::new(delete_key, RunShortcut { id: ShortcutId::DeletePermanently }, Some("!Editor")),
+    ]);
     bind_mod!(cx, ShortcutId::SelectAll, "a");
     if cfg!(target_os = "macos") {
         bind_run(cx, ShortcutId::Back, "cmd-left");

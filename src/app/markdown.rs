@@ -1,6 +1,32 @@
 use super::*;
 
 impl InkwellShell {
+    pub(super) fn jump_to_preview_heading(&mut self, anchor: &str, cx: &mut Context<Self>) {
+        let Some((_, blocks)) = &self.preview_cache else { return; };
+        let mut seen = HashMap::<String, usize>::new();
+        for (index, block) in blocks.iter().enumerate() {
+            if let Block::Heading { inlines, .. } = block {
+                let title: String = inlines.iter().map(|i| i.text.as_str()).collect();
+                let mut slug = String::new();
+                for ch in title.trim().to_lowercase().chars() {
+                    if ch.is_alphanumeric() || ch == '_' || ch == '-' {
+                        slug.push(ch);
+                    } else if ch.is_whitespace() {
+                        slug.push('-');
+                    }
+                }
+                let count = seen.entry(slug.clone()).or_default();
+                let id = if *count == 0 { slug } else { format!("{slug}-{count}") };
+                *count += 1;
+                if id.eq_ignore_ascii_case(anchor) {
+                    self.preview_scroll.scroll_to_top_of_item(index);
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+    }
+
     fn render_inlines(
         &self,
         inlines: &[Inline],
@@ -11,6 +37,27 @@ impl InkwellShell {
         cx: &mut Context<Self>,
         paragraph_ids: &std::cell::Cell<usize>,
     ) -> Div {
+        // GPUI text runs cannot contain inline images. Wrap individual words and
+        // typeset math images together so formulas can flow with surrounding text.
+        if inlines.iter().any(|inline| inline.math) {
+            let mut row = div().w_full().flex().flex_wrap().items_baseline().text_size(size);
+            for inline in inlines {
+                if inline.math {
+                    let element = self.rich_content("math-inline", &inline.text, theme, cx)
+                        .unwrap_or_else(|| div().child(inline.text.clone()));
+                    row = row.child(element);
+                } else {
+                    for word in inline.text.split_inclusive(' ') {
+                        let mut part = inline.clone();
+                        part.text = word.to_string();
+                        row = row.child(self.render_inlines(
+                            &[part], theme, base_color, size, weight, cx, paragraph_ids
+                        ).w_auto().flex_shrink_0());
+                    }
+                }
+            }
+            return row;
+        }
         let mut text = String::new();
         let mut runs = Vec::new();
         let mut link_ranges = Vec::new();
@@ -21,6 +68,8 @@ impl InkwellShell {
                 text.push('[');
                 text.push_str(label);
                 text.push(']');
+            } else if inline.math {
+                text.push_str(&inline.text);
             } else {
                 text.push_str(&inline.text);
             }
@@ -28,21 +77,23 @@ impl InkwellShell {
             if len == 0 {
                 continue;
             }
-            let family = if inline.code || inline.math { "Menlo" } else { ".SystemUIFont" };
+            let family = if inline.math { "Times New Roman" } else if inline.code { "Menlo" } else { ".SystemUIFont" };
             let mut font = gpui::font(family);
             font.weight = if inline.bold { FontWeight::BOLD } else { weight };
             if inline.italic || inline.math {
                 font.style = gpui::FontStyle::Italic;
             }
-            let color = if inline.link.is_some() || inline.math {
+            let color = if inline.link.is_some() {
                 theme.preview.link
+            } else if inline.code && !inline.math {
+                theme.syntax.variable
             } else if inline.strike || inline.sup.is_some() {
                 theme.text_3()
             } else {
                 base_color
             };
             if let Some(link) = &inline.link {
-                if ["inkwell://note/", "https://", "http://", "mailto:"]
+                if ["inkwell://note/", "https://", "http://", "mailto:", "#"]
                     .iter()
                     .any(|prefix| link.starts_with(prefix))
                 {
@@ -54,7 +105,11 @@ impl InkwellShell {
                 len,
                 font,
                 color: color.into(),
-                background_color: inline.code.then(|| theme.code().into()),
+                background_color: if inline.highlight {
+                    Some(theme.highlight_background().into())
+                } else {
+                    None
+                },
                 underline: inline.link.as_ref().map(|_| gpui::UnderlineStyle {
                     thickness: px(1.),
                     ..Default::default()
@@ -79,6 +134,8 @@ impl InkwellShell {
             move |index, window, cx| {
                 if let Some(note_id) = links[index].strip_prefix("inkwell://note/") {
                     let _ = shell.update(cx, |this, cx| this.open_note_link(note_id, window, cx));
+                } else if let Some(anchor) = links[index].strip_prefix('#') {
+                    let _ = shell.update(cx, |this, cx| this.jump_to_preview_heading(anchor, cx));
                 } else {
                     cx.open_url(&links[index]);
                 }
@@ -220,24 +277,7 @@ impl InkwellShell {
             .bg(theme.code())
             .overflow_hidden()
             .child(header)
-            .child(
-                div()
-                    .id(("math-body", idx))
-                    .w_full()
-                    .px(px(18.))
-                    .py(px(20.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        div()
-                            .font_family("Menlo")
-                            .italic()
-                            .text_size(px(19.))
-                            .text_color(theme.text())
-                            .child(code.to_string()),
-                    ),
-            )
+            .child(self.rich_content("math", code, theme, cx).unwrap_or_else(|| div().p(px(14.)).font_family("Menlo").text_color(theme.text()).child(code.to_string())))
     }
 
     pub(super) fn render_blocks(
@@ -316,6 +356,8 @@ impl InkwellShell {
                     let is_math = lang.trim().eq_ignore_ascii_case("math");
                     let mut el = if is_math {
                         self.render_math_block(code, idx, theme, cx)
+                    } else if lang.trim().eq_ignore_ascii_case("mermaid") {
+                        self.rich_content("mermaid", code, theme, cx).unwrap_or_else(|| self.render_code_block(lang, code, idx, theme, cx))
                     } else {
                         self.render_code_block(lang, code, idx, theme, cx)
                     };
@@ -478,6 +520,7 @@ impl InkwellShell {
                                 .flex()
                                 .flex_row()
                                 .items_start()
+                                .gap(px(if item.task.is_some() { 8. } else { 0. }))
                                 .mb(px(4.))
                                 .child(marker)
                                 .child(content)
@@ -505,6 +548,17 @@ impl InkwellShell {
                         .max()
                         .unwrap_or(0)
                         .max(1);
+                    // Preserve readable cell widths in split view. Wide tables
+                    // scroll horizontally as a unit instead of breaking shortcuts.
+                    let widths: Vec<f32> = (0..ncols).map(|col| {
+                        headers.get(col).into_iter().chain(rows.iter().filter_map(|r| r.get(col)))
+                            .map(|cell| cell.iter().map(|i| i.text.chars().count() as f32
+                                * if i.code { 8.5 } else { 7.6 }).sum::<f32>())
+                            .chain(headers.get(col).map(|cell| cell.iter()
+                                .map(|i| i.text.chars().count() as f32 * 8.0).sum::<f32>()))
+                            .fold(64.0_f32, f32::max).min(260.0) + 24.0
+                    }).collect();
+                    let table_min: f32 = widths.iter().sum();
                     let cell_el = |cell: &Vec<Inline>,
                                    col: usize,
                                    is_header: bool,
@@ -530,7 +584,7 @@ impl InkwellShell {
                         }
                         let mut c = div()
                             .flex_1()
-                            .min_w(px(0.))
+                            .min_w(px(widths[col]))
                             .px(px(12.))
                             .py(px(8.))
                             .border_b_1()
@@ -559,8 +613,9 @@ impl InkwellShell {
                         }))
                     });
                     out.push(
+                        div().id(("preview-table-scroll", idx)).mb(px(18.)).w_full().overflow_x_scroll().child(
                         div()
-                            .mb(px(18.))
+                            .w_full().min_w(px(table_min))
                             .rounded(px(9.))
                             .border_1()
                             .border_color(theme.border_subtle())
@@ -574,7 +629,7 @@ impl InkwellShell {
                                     .flex_col()
                                     .children(body_rows),
                             )
-                            .into_any_element(),
+                        ).into_any_element(),
                     );
                 }
                 Block::Rule => {

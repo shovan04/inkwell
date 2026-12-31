@@ -51,6 +51,9 @@ pub struct ThemeAppearance {
     pub light: String,
 }
 
+fn backup_enabled_default() -> bool { true }
+fn backup_interval_default() -> u64 { 10 }
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[allow(non_snake_case)]
 pub struct Settings {
@@ -71,6 +74,10 @@ pub struct Settings {
     pub collapsedBooks: std::collections::HashMap<String, bool>,
     pub sortOrder: String,
     pub sidebarVisible: bool,
+    #[serde(default = "backup_enabled_default")]
+    pub automaticBackups: bool,
+    #[serde(default = "backup_interval_default")]
+    pub backupIntervalMinutes: u64,
     #[serde(default)]
     pub workspaceId: Option<String>,
 }

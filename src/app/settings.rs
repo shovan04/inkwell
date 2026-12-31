@@ -7,6 +7,11 @@ impl InkwellShell {
             "Line wrapping" => "Wrap long lines to fit the editor pane.",
             "Format toolbar" => "Show formatting actions above the editor.",
             "Spellcheck" => "Underline misspelled words while editing.",
+            "Export backup" => "Save a complete JSON copy of your workspace.",
+            "Import backup" => "Restore a workspace from a JSON backup.",
+            "Import Markdown" => "Import individual Markdown files as notes.",
+            "Import Folder" => "Import Markdown notes from a folder.",
+            "Reset workspace" => "Replace the current workspace with the demo data.",
             "Editor font" => "Choose the typeface used in the Markdown editor.",
             "Font size" => "Adjust the editor text size.",
             "Line height" => "Adjust spacing between lines of editor text.",
@@ -81,47 +86,58 @@ impl InkwellShell {
             })
             .cursor_pointer()
             .hover(|s| s.border_color(theme.accent()))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(3.))
-                    .child(
-                        div()
-                            .h(px(18.))
-                            .flex_1()
-                            .rounded(px(4.))
-                            .bg(theme.sidebar),
-                    )
-                    .child(
-                        div()
-                            .h(px(18.))
-                            .flex_1()
-                            .rounded(px(4.))
-                            .bg(theme.list),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.text())
-                            .child(name),
-                    )
-                    .child(
-                        div()
-                            .size(px(7.))
-                            .rounded_full()
-                            .bg(if dark { theme.text_2() } else { theme.accent() }),
-                    ),
-            )
+            .child(div().h(px(54.)).rounded(px(5.)).overflow_hidden().bg(theme.editor())
+                .flex().child(div().w(px(28.)).h_full().bg(theme.sidebar()))
+                .child(div().w(px(32.)).h_full().bg(theme.list()))
+                .child(div().flex_1().px(px(5.)).py(px(8.)).flex().flex_col().gap(px(4.))
+                    .child(div().h(px(3.)).w(px(28.)).rounded_full().bg(theme.accent()))
+                    .child(div().h(px(2.)).w_full().bg(theme.text_3()))
+                    .child(div().h(px(2.)).w(px(23.)).bg(theme.text_3()))))
+            .child(div().flex().items_center().justify_between()
+                .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.text()).child(name))
+                .child(if active { icon_color(LucideIcon::Check, 14., theme.accent_text()) }
+                    else { icon_color(if dark { LucideIcon::Moon } else { LucideIcon::Sun }, 12., theme.text_3()) }))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.apply_theme(&id, window, cx);
             }))
+    }
+
+    fn backup_controls(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let enabled = self.data.settings.automaticBackups;
+        let interval = self.data.settings.backupIntervalMinutes;
+        let status = if let Some(error) = &self.backup_error {
+            format!("Backup failed · {error}")
+        } else if let Some(time) = self.last_backup {
+            format!("Last snapshot · {}", format_iso(time))
+        } else {
+            "No snapshots yet".to_string()
+        };
+        div().flex().flex_col().gap(px(6.))
+            .child(self.setting_row(theme, "Automatic backups", self.setting_button(
+                theme, if enabled { "On" } else { "Off" },
+                |this, _, cx| {
+                    this.data.settings.automaticBackups = !this.data.settings.automaticBackups;
+                    this.persist();
+                    this.check_automatic_backup(cx);
+                    cx.notify();
+                }, cx)))
+            .child(self.setting_row(theme, "Backup interval", self.setting_button(
+                theme, &format!("{interval} min"),
+                |this, _, cx| {
+                    this.data.settings.backupIntervalMinutes = match this.data.settings.backupIntervalMinutes {
+                        10 => 30, 30 => 60, _ => 10,
+                    };
+                    this.persist();
+                    this.check_automatic_backup(cx);
+                    cx.notify();
+                }, cx)))
+            .child(self.setting_row(theme, "Snapshot status", div().flex().items_center().gap(px(8.))
+                .child(div().text_size(px(11.)).text_color(theme.text_3()).child(status))
+                .child(self.setting_button(theme, "Back up now", |this, _, cx| this.make_snapshot(cx), cx))))
+            .child(div().px(px(4.)).text_size(px(11.)).text_color(theme.text_3())
+                .child("Snapshots run while Inkwell is open. Keeps 24 recent snapshots and 7 daily copies."))
+            .into_any_element()
     }
 
     pub(super) fn render_settings_content(
@@ -218,6 +234,9 @@ impl InkwellShell {
                             .into_any_element(),
                         ),
                 ))
+                .child(div().pt(px(8.)).text_size(px(14.)).font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text()).child("Automatic backup"))
+                .child(self.backup_controls(theme, cx))
                 .child(self.setting_row(
                     theme,
                     "Data file",
@@ -231,36 +250,20 @@ impl InkwellShell {
                 .into_any_element(),
             SettingsTab::Appearance => {
                 let themes = theme::themes();
-                let mut grid = div()
-                    .id("settings-theme-grid")
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.));
-                for t in &themes {
-                    let active = t.id == self.data.settings.themeId;
-                    grid = grid.child(self.theme_button(t, active, cx));
+                let mut page = div().flex().flex_col().gap(px(14.))
+                    .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text()).child("Color theme"))
+                    .child(div().text_size(px(12.)).text_color(theme.text_3())
+                        .child("Choose a theme to apply it immediately."));
+                for (dark, title) in [(true, "Dark themes"), (false, "Light themes")] {
+                    let mut grid = div().flex().flex_wrap().gap(px(10.));
+                    for t in themes.iter().filter(|t| t.is_dark() == dark) {
+                        grid = grid.child(self.theme_button(t, t.id == self.data.settings.themeId, cx));
+                    }
+                    page = page.child(div().flex().flex_col().gap(px(8.))
+                        .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_2()).child(title)).child(grid));
                 }
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(theme.text())
-                            .child("Theme"),
-                    )
-                    .child(grid)
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .line_height(relative(1.5))
-                            .text_color(theme.text_3())
-                            .child(
-                                "The theme applies immediately. The last used theme for each appearance is remembered.",
-                            ),
-                    )
-                    .into_any_element()
+                page.into_any_element()
             }
             SettingsTab::Editing => {
                 let font_label = match self.data.settings.editorFont.as_str() {
@@ -507,55 +510,31 @@ impl InkwellShell {
                     ("⌘B / ⌘I / ⌘⇧X", "Ctrl B / I / Shift X", "Bold / italic / strikethrough"),
                     ("⌘⇧C / ⌥⌘C", "Ctrl Shift C / Alt Ctrl C", "Code / code block"),
                 ];
-                let mut list = div()
-                    .id("settings-keymap")
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .overflow_y_scroll()
-                    .max_h(px(380.));
-                for (mac, other, action) in rows {
-                    let keys = if cfg!(target_os = "macos") {
-                        mac
-                    } else {
-                        other
-                    };
-                    list = list.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(12.))
-                            .py(px(6.))
-                            .border_b_1()
-                            .border_color(theme.border_subtle())
-                            .child(
-                                div()
-                                    .font_family("Menlo")
-                                    .text_size(px(11.))
-                                    .text_color(theme.accent_text())
-                                    .child(keys.to_string()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(theme.text_2())
-                                    .child(action.to_string()),
-                            ),
-                    );
+                let mut page = div().flex().flex_col().gap(px(14.))
+                    .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text()).child("Keyboard shortcuts"))
+                    .child(div().text_size(px(12.)).text_color(theme.text_3()).child("Reference for the shortcuts available in Inkwell."));
+                for (title, indices) in [
+                    ("Workspace", vec![0,1,2,3,4,5,6,7,8,11,18]),
+                    ("Notes", vec![12,13,14,15,16,17]),
+                    ("Editor", vec![9,10,19,20]),
+                ] {
+                    let mut group = div().flex().flex_col().rounded(px(9.)).overflow_hidden()
+                        .bg(theme.elevated()).border_1().border_color(theme.border_subtle());
+                    for index in indices {
+                        let (mac, other, action) = rows[index];
+                        let keys = if cfg!(target_os = "macos") { mac } else { other };
+                        group = group.child(div().flex().items_center().justify_between().gap(px(12.))
+                            .px(px(12.)).py(px(9.)).border_b_1().border_color(theme.border_subtle())
+                            .child(div().text_size(px(13.)).text_color(theme.text()).child(action))
+                            .child(div().px(px(7.)).py(px(3.)).rounded(px(5.)).bg(theme.hover())
+                                .border_1().border_color(theme.border()).font_family("Menlo")
+                                .text_size(px(11.)).text_color(theme.text_2()).child(keys)));
+                    }
+                    page = page.child(div().flex().flex_col().gap(px(7.))
+                        .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_2()).child(title)).child(group));
                 }
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(theme.text())
-                            .child("Keyboard shortcuts"),
-                    )
-                    .child(list)
-                    .into_any_element()
+                page.into_any_element()
             }
             SettingsTab::Data => {
                 let data_path = crate::persist::data_path().display().to_string();
@@ -563,13 +542,13 @@ impl InkwellShell {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(theme.text_2())
-                            .child("Backup and restore your workspace. Backups are JSON files next to the data file."),
-                    )
+                    .gap(px(8.))
+                    .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text()).child("Data & Backup"))
+                    .child(div().text_size(px(12.)).text_color(theme.text_3())
+                        .child("Manage local files, export a backup, or import notes."))
+                    .child(div().pt(px(8.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text()).child("Backup and restore"))
                     .child(self.setting_row(
                         theme,
                         "Export backup",
@@ -606,6 +585,8 @@ impl InkwellShell {
                         )
                         .into_any_element(),
                     ))
+                    .child(div().pt(px(8.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text()).child("Import notes"))
                     .child(self.setting_row(
                         theme,
                         "Import Markdown",
@@ -628,6 +609,8 @@ impl InkwellShell {
                         )
                         .into_any_element(),
                     ))
+                    .child(div().pt(px(8.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text()).child("Local storage"))
                     .child(self.setting_row(
                         theme,
                         "Data file",
@@ -638,16 +621,15 @@ impl InkwellShell {
                             .text_ellipsis()
                             .child(data_path),
                     ))
-                    .child(self.setting_row(
-                        theme,
-                        "Automatic backup",
-                        div()
-                            .text_size(px(11.))
-                            .font_family("Menlo")
-                            .text_color(theme.text_3())
-                            .text_ellipsis()
-                            .child(backup_path),
-                    ))
+                    .child(self.backup_controls(theme, cx))
+                    .child(self.setting_row(theme, "Snapshot folder",
+                        div().text_size(px(11.)).font_family("Menlo").text_color(theme.text_3())
+                            .text_ellipsis().child(crate::persist::backup_directory().display().to_string())))
+                    .child(self.setting_row(theme, "First-save backup",
+                        div().text_size(px(11.)).font_family("Menlo").text_color(theme.text_3())
+                            .text_ellipsis().child(backup_path)))
+                    .child(div().pt(px(8.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text()).child("Workspace reset"))
                     .child(self.setting_row(
                         theme,
                         "Reset workspace",
@@ -663,36 +645,29 @@ impl InkwellShell {
                     ))
                     .into_any_element()
             }
-            SettingsTab::About => div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .text_size(px(16.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text())
-                        .child("Inkwell"),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(theme.text_2())
-                        .child("A completely native Rust/GPUI desktop notebook."),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(theme.text_3())
-                        .child("Version 0.1.0 · built with GPUI, pulldown-cmark and syntect."),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .font_family("Menlo")
-                        .text_color(theme.text_3())
-                        .child(crate::persist::data_path().display().to_string()),
-                )
+            SettingsTab::About => div().flex().flex_col().gap(px(14.))
+                .child(div().flex().items_center().gap(px(16.)).p(px(20.))
+                    .rounded(px(12.)).bg(theme.elevated()).border_1().border_color(theme.border_subtle())
+                    .child(div().size(px(56.)).rounded(px(14.)).bg(theme.accent_soft())
+                        .flex().items_center().justify_center()
+                        .child(icon_color(LucideIcon::FilePenLine, 28., theme.accent_text())))
+                    .child(div().flex().flex_col().gap(px(4.))
+                        .child(div().text_size(px(24.)).font_weight(FontWeight::BOLD)
+                            .text_color(theme.text()).child("Inkwell"))
+                        .child(div().text_size(px(12.)).text_color(theme.text_2())
+                            .child("Your local-first Markdown notebook"))
+                        .child(div().text_size(px(11.)).text_color(theme.accent_text())
+                            .child(format!("Version {}", env!("CARGO_PKG_VERSION"))))))
+                .child(div().flex().flex_col().gap(px(8.)).p(px(16.))
+                    .rounded(px(10.)).bg(theme.elevated()).border_1().border_color(theme.border_subtle())
+                    .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text()).child("Workspace"))
+                    .child(div().text_size(px(12.)).text_color(theme.text_2())
+                        .child(format!("{live} notes · {templates} templates · {} notebooks", self.data.notebooks.len())))
+                    .child(div().text_size(px(11.)).font_family("Menlo").text_color(theme.text_3())
+                        .child(crate::persist::data_path().display().to_string())))
+                .child(div().text_size(px(12.)).text_color(theme.text_3())
+                    .child("Built with Rust and GPUI. Notes are stored on this device."))
                 .into_any_element(),
         }
     }

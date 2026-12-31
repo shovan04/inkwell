@@ -27,7 +27,7 @@ impl InkwellShell {
             || in_title
             || self.search_focus.is_focused(window)
             || self.dialog_focus.is_focused(window)
-            || self.tag_popover_focus.is_focused(window)
+            || self.tag_editor.read(cx).is_focused(window)
             || self.palette_focus.is_focused(window)
             || self.menu_focus.is_focused(window);
         let editor_focused = in_body;

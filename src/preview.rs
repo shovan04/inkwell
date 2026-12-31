@@ -21,6 +21,7 @@ pub struct Inline {
     pub code: bool,
     pub link: Option<String>,
     pub math: bool,
+    pub highlight: bool,
     /// Footnote reference label, rendered as a superscript when set.
     pub sup: Option<String>,
 }
@@ -35,6 +36,7 @@ impl Inline {
             code: false,
             link: None,
             math: false,
+            highlight: false,
             sup: None,
         }
     }
@@ -200,6 +202,7 @@ fn push_inline(out: &mut Vec<Inline>, mut inline: Inline) {
         && last.code == inline.code
         && last.link == inline.link
         && last.math == inline.math
+        && last.highlight == inline.highlight
         && last.sup == inline.sup
     {
         last.text.push_str(&inline.text);
@@ -286,6 +289,7 @@ fn parse_inlines(events: &[Event], pos: &mut usize) -> Vec<Inline> {
                         code: false,
                         link: link.clone(),
                         math: false,
+            highlight: false,
                         sup: None,
                     },
                 );
@@ -302,6 +306,7 @@ fn parse_inlines(events: &[Event], pos: &mut usize) -> Vec<Inline> {
                         code: true,
                         link: link.clone(),
                         math: false,
+            highlight: false,
                         sup: None,
                     },
                 );
@@ -318,6 +323,7 @@ fn parse_inlines(events: &[Event], pos: &mut usize) -> Vec<Inline> {
                         code: true,
                         link: None,
                         math: true,
+            highlight: false,
                         sup: None,
                     },
                 );
@@ -334,6 +340,7 @@ fn parse_inlines(events: &[Event], pos: &mut usize) -> Vec<Inline> {
                         code: false,
                         link: link.clone(),
                         math: false,
+            highlight: false,
                         sup: None,
                     },
                 );
@@ -350,6 +357,7 @@ fn parse_inlines(events: &[Event], pos: &mut usize) -> Vec<Inline> {
                         code: false,
                         link: link.clone(),
                         math: false,
+            highlight: false,
                         sup: None,
                     },
                 );
@@ -366,6 +374,7 @@ fn parse_inlines(events: &[Event], pos: &mut usize) -> Vec<Inline> {
                         code: false,
                         link: None,
                         math: false,
+            highlight: false,
                         sup: Some(label.to_string()),
                     },
                 );
@@ -386,7 +395,35 @@ fn parse_inlines(events: &[Event], pos: &mut usize) -> Vec<Inline> {
 
     // Close style at the end of the inline container if needed (defensive).
     let _ = (bold, italic, strike, link);
-    out
+    // Highlight can span bold and italic runs. Code and math remain literal.
+    let marker_count: usize = out.iter()
+        .filter(|i| !i.code && !i.math && i.sup.is_none())
+        .map(|i| i.text.matches("==").count()).sum();
+    let mut remaining_pairs = marker_count / 2;
+    let mut active = false;
+    let mut marked = Vec::new();
+    for inline in out {
+        if inline.code || inline.math || inline.sup.is_some() {
+            push_inline(&mut marked, inline);
+            continue;
+        }
+        let mut rest = inline.text.as_str();
+        while let Some(pos) = rest.find("==") {
+            if !active && remaining_pairs == 0 { break; }
+            let mut part = inline.clone();
+            part.text = rest[..pos].to_string();
+            part.highlight = active;
+            push_inline(&mut marked, part);
+            if !active { remaining_pairs -= 1; }
+            active = !active;
+            rest = &rest[pos + 2..];
+        }
+        let mut part = inline.clone();
+        part.text = rest.to_string();
+        part.highlight = active;
+        push_inline(&mut marked, part);
+    }
+    marked
 }
 
 fn parse_blocks(events: &[Event], pos: &mut usize) -> Vec<Block> {
@@ -1075,5 +1112,22 @@ mod tests {
         assert!(plain.contains("Title"));
         assert!(plain.contains("Some bold link and code"));
         assert!(!plain.contains('#'));
+    }
+}
+
+#[cfg(test)]
+mod highlight_tests {
+    use super::*;
+
+    #[test]
+    fn highlight_is_rendered_but_code_is_preserved() {
+        let blocks = parse_markdown("A ==bright mark== and `==code==`.", &|_| None);
+        let Block::Paragraph(inlines) = &blocks[0] else { panic!("paragraph"); };
+        assert!(inlines.iter().any(|i| i.highlight && i.text == "bright mark"));
+        assert!(inlines.iter().any(|i| i.code && !i.highlight && i.text == "==code=="));
+        let blocks = parse_markdown("==one **two** three==", &|_| None);
+        let Block::Paragraph(inlines) = &blocks[0] else { panic!("paragraph"); };
+        assert!(inlines.iter().any(|i| i.bold && i.highlight && i.text == "two"));
+        assert!(inlines.iter().all(|i| i.highlight));
     }
 }

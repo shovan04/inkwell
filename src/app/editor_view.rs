@@ -718,23 +718,19 @@ impl InkwellShell {
                 &theme,
                 theme.text(),
                 interactive,
-                false,
+                split,
                 cx,
                 &mut tasks,
             );
             div().flex_1().min_w(px(0.)).min_h(px(0.)).h_full().overflow_hidden().bg(theme.editor()).child(
-                div().id("preview-scroll").size_full().overflow_y_scroll().child(
-                    div()
-                        .max_w(px(780.))
-                        .mx_auto()
-                        .w_full()
-                        .px(if split { px(24.) } else { px(36.) })
-                        .pt(px(18.))
-                        .pb(px(96.))
-                        .flex()
-                        .flex_col()
-                        .children(children),
-                ),
+                div().id("preview-scroll").size_full().overflow_y_scroll()
+                    .track_scroll(&self.preview_scroll).flex().flex_col()
+                    .pt(px(if split { 12. } else { 18. })).pb(px(96.))
+                    .children(children.into_iter().map(|child| {
+                        div().w_full().max_w(px(780.)).mx_auto()
+                            .px(if split { px(16.) } else { px(36.) })
+                            .child(child)
+                    })),
             )
         };
 
@@ -921,11 +917,11 @@ impl InkwellShell {
     pub(super) fn render_tag_popover(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let tags = self.tag_popover_tags();
         let can_create = self.tag_popover_can_create();
-        let active = self.tag_popover_active.min(tags.len().saturating_sub(1));
+        let active = self.tag_popover_active.min((tags.len() + usize::from(can_create)).saturating_sub(1));
         let mut popover = div()
             .id("tag-popover")
-            .track_focus(&self.tag_popover_focus)
-            .on_key_down(cx.listener(Self::tag_popover_key_down))
+            .key_context("TagPicker")
+            .capture_key_down(cx.listener(Self::tag_popover_key_down))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_tag_popover(cx)))
             .flex()
             .flex_col()
@@ -939,28 +935,10 @@ impl InkwellShell {
             .shadow_lg()
             .occlude();
         popover = popover.child(
-            div()
-                .id("tag-popover-input")
-                .track_focus(&self.tag_popover_focus)
-                .flex()
-                .items_center()
-                .h(px(30.))
-                .px(px(8.))
-                .rounded(px(6.))
-                .bg(theme.input())
-                .border_1()
-                .border_color(theme.border_subtle())
-                .text_size(px(12.5))
-                .text_color(if self.tag_popover_query.is_empty() {
-                    theme.text_3()
-                } else {
-                    theme.text()
-                })
-                .child(if self.tag_popover_query.is_empty() {
-                    "Find or create a tag…".to_string()
-                } else {
-                    self.tag_popover_query.clone()
-                }),
+            div().id("tag-popover-input").h(px(30.)).px(px(8.))
+                .flex().items_center().rounded(px(6.)).bg(theme.input())
+                .border_1().border_color(theme.border_subtle())
+                .child(div().w_full().h(px(20.)).child(self.tag_editor.clone()))
         );
         if tags.is_empty() && !can_create {
             popover = popover.child(

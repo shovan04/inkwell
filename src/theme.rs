@@ -131,6 +131,12 @@ impl Theme {
     pub fn success(&self) -> Rgba {
         self.success
     }
+    pub fn highlight_background(&self) -> Rgba {
+        let mut color = self.warning;
+        color.a = if self.is_dark() { 0.30 } else { 0.24 };
+        color
+    }
+
     pub fn warning(&self) -> Rgba {
         self.warning
     }

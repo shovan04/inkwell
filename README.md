@@ -7,12 +7,15 @@ clean-room implementation: no Inkdrop code, assets, branding or content is inclu
 ![Inkwell overview](docs/screenshots/overview.png)
 
 - **Three panes** — notebooks/tags/statuses, a searchable note list, and a native Rust editor
-  (GPUI, no webview) with live preview and split view.
+  (GPUI) with live preview and split view.
 - **Telescope** — one command palette with scoped sources for views, notebooks, tags and notes
   (`> `, `b `, `t `, `# `/`n ` prefixes).
 - **Real Markdown** — pulldown-cmark preview (tables, task lists, footnotes, math source
   blocks, wiki links) with syntect-highlighted code, clickable task checkboxes and a note
-  link picker.
+  link picker. Mermaid diagrams use Rusty Mermaid and LaTeX uses RaTeX.
+  Both run in Rust without a browser or helper process. GPUI draws diagram
+  labels and displays cached typeset images. Diagrams include zoom controls
+  and horizontal scrolling.
 - **Notes & organisation** — nested notebooks, coloured tags, statuses, pinning, trash with
   restore/permanent delete/empty trash, workspaces, and full-text search with qualifiers.
 - **Templates** — 19 built-in templates plus your own; create/apply, fork/customize, edit
@@ -141,6 +144,7 @@ src/app/sidebar.rs          workspace navigation and sidebar controls
 src/app/note_list.rs        note and template lists
 src/app/editor_view.rs      editor layout, toolbar, and mode controls
 src/app/markdown.rs         Markdown preview rendering
+src/app/rich_preview.rs     Native Mermaid and LaTeX rendering and cache
 src/app/settings.rs         preferences and theme settings
 src/app/                    shortcuts, dialogs, menus, overlays, and workspace actions
 src/data.rs                 data model + seed loading

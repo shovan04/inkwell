@@ -296,30 +296,23 @@ impl InkwellShell {
                             .items_center()
                             .gap(px(8.))
                             .bg(if active {
-                                theme.accent()
+                                theme.hover()
                             } else {
                                 rgba(0x00000000)
                             })
                             .text_color(if disabled {
                                 theme.text_4()
-                            } else if active {
-                                theme.accent_contrast()
                             } else if danger {
                                 theme.danger_text()
                             } else {
                                 theme.text()
                             })
                             .cursor_pointer()
-                            .hover(|s| {
-                                if !disabled {
-                                    s.bg(theme.hover())
-                                } else {
-                                    s
-                                }
-                            })
                             .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                                this.menu_active = Some(index);
-                                cx.notify();
+                                if !disabled && this.menu_active != Some(index) {
+                                    this.menu_active = Some(index);
+                                    cx.notify();
+                                }
                             }))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if disabled {
@@ -379,14 +372,15 @@ impl InkwellShell {
                 }
             }
         }
-        div()
-            .absolute()
-            .left(px(menu.x))
-            .top(px(menu.y))
+        deferred(anchored()
+            .position(point(px(menu.x), px(menu.y)))
+            .snap_to_window()
             .child(
                 div()
                     .id("context-menu")
-                    .w(px(280.))
+                    .max_h(px(600.))
+                    .overflow_y_scroll()
+                    .w(px(240.))
                     .flex()
                     .flex_col()
                     .p(px(4.))
@@ -399,7 +393,7 @@ impl InkwellShell {
                     .on_key_down(cx.listener(Self::menu_key_down))
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
                     .children(items),
-            )
+            ))
             .into_any_element()
     }
 

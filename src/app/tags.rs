@@ -11,7 +11,9 @@ impl InkwellShell {
         self.tag_popover_query.clear();
         self.tag_popover_active = 0;
         self.tag_popover_open = true;
-        window.focus(&self.tag_popover_focus, cx);
+        self.tag_editor.update(cx, |editor, cx| editor.set_content("", window, cx));
+        let focus = self.tag_editor.read(cx).focus_handle_ref().clone();
+        window.focus(&focus, cx);
         cx.notify();
     }
 
@@ -61,18 +63,11 @@ impl InkwellShell {
             return;
         };
         let query = clean_tag_name(&self.tag_popover_query);
-        if query.is_empty() {
-            return;
-        }
         let tags = self.tag_popover_tags();
-        let chosen = if !tags.is_empty() {
-            tags.get(self.tag_popover_active.min(tags.len() - 1))
-                .map(|t| t.id.clone())
+        let chosen = if self.tag_popover_active < tags.len() {
+            Some(tags[self.tag_popover_active].id.clone())
         } else if self.tag_popover_can_create() {
-            self.create_tag(
-                &query,
-                &TAG_COLORS[self.data.tags.len() % TAG_COLORS.len()].1,
-            )
+            self.create_tag(&query, &TAG_COLORS[self.data.tags.len() % TAG_COLORS.len()].1)
         } else {
             None
         };
@@ -115,53 +110,41 @@ impl InkwellShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ks = &event.keystroke;
-        match ks.key.as_str() {
+        match event.keystroke.key.as_str() {
             "escape" => self.close_tag_popover(cx),
             "enter" | "return" | "\r" => self.commit_tag_popover(window, cx),
-            "arrow_down" | "down" => {
-                let count = self.tag_popover_tags().len()
-                    + usize::from(self.tag_popover_can_create());
-                if count == 0 {
-                    return;
-                }
-                self.tag_popover_active = (self.tag_popover_active + 1) % count;
-                cx.notify();
-            }
-            "arrow_up" | "up" => {
-                let count = self.tag_popover_tags().len()
-                    + usize::from(self.tag_popover_can_create());
-                if count == 0 {
-                    return;
-                }
-                self.tag_popover_active = (self.tag_popover_active + count - 1) % count;
-                cx.notify();
-            }
-            "backspace" => {
-                self.tag_popover_query.pop();
-                self.tag_popover_active = 0;
-                cx.notify();
-            }
-            _ => {
-                let command = ks.modifiers.platform || ks.modifiers.control;
-                if command && ks.key == "v" {
-                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                        self.tag_popover_query
-                            .push_str(&text.replace(['\n', '\r'], " "));
-                        self.tag_popover_active = 0;
-                        cx.notify();
+            "arrow_down" | "down" | "arrow_up" | "up" => {
+                let count = self.tag_popover_tags().len() + usize::from(self.tag_popover_can_create());
+                if count > 0 {
+                    if matches!(event.keystroke.key.as_str(), "arrow_down" | "down") {
+                        self.tag_popover_active = (self.tag_popover_active + 1) % count;
+                    } else {
+                        self.tag_popover_active = (self.tag_popover_active + count - 1) % count;
                     }
-                    return;
-                }
-                if command || ks.modifiers.alt {
-                    return;
-                }
-                if let Some(text) = &ks.key_char {
-                    self.tag_popover_query.push_str(text);
-                    self.tag_popover_active = 0;
                     cx.notify();
                 }
             }
+            _ => return,
         }
+        cx.stop_propagation();
+    }
+}
+
+impl InkwellShell {
+    pub(super) fn check_automatic_backup(&mut self, cx: &mut Context<Self>) {
+        if !self.data.settings.automaticBackups { return; }
+        let interval = self.data.settings.backupIntervalMinutes.clamp(10, 60) as i64 * 60_000;
+        if self.last_backup.is_none_or(|last| now_ms().saturating_sub(last) >= interval) {
+            self.make_snapshot(cx);
+        }
+    }
+
+    pub(super) fn make_snapshot(&mut self, cx: &mut Context<Self>) {
+        let timestamp = now_ms();
+        match crate::persist::create_snapshot(&self.data, timestamp) {
+            Ok(()) => { self.last_backup = Some(timestamp); self.backup_error = None; }
+            Err(error) => { self.backup_error = Some(error); }
+        }
+        cx.notify();
     }
 }

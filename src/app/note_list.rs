@@ -230,7 +230,7 @@ impl InkwellShell {
                     .text_center()
                     .text_size(px(12.5))
                     .text_color(theme.text_3())
-                    .child(icon_color(LucideIcon::LayoutTemplate, 22., theme.text_3()))
+                    .child(icon_color(LucideIcon::Files, 22., theme.text_3()))
                     .child(if query.is_empty() {
                         "No templates yet — open a note’s menu and choose “Use Template…” to build one."
                     } else {
@@ -251,34 +251,11 @@ impl InkwellShell {
             let card_selected = self.template_selected_key.as_deref() == Some(entry.key.as_str());
             let name = entry.name.clone();
             let description = entry.description.clone();
-            let mut meta_parts = vec![entry.category.clone()];
-            let status = status_label(&entry.status);
-            if status != "No status" {
-                meta_parts.push(status.to_string());
-            }
-            if entry.tags.is_empty() {
-                meta_parts.push("No tags".to_string());
-            } else {
-                meta_parts.push(entry.tags.join(", "));
-            }
-            let meta = meta_parts.join(" · ");
             rows.push(
-                div()
-                    .id(SharedString::from(format!("template-card-{}", entry.key)))
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(3.))
-                    .px(px(10.))
-                    .py(px(10.))
-                    .rounded(px(8.))
-                    .bg(if card_selected {
-                        theme.accent_soft()
-                    } else {
-                        rgba(0x00000000)
-                    })
-                    .hover(|s| s.bg(theme.hover()))
-                    .cursor_pointer()
+                div().id(SharedString::from(format!("template-card-{}", entry.key)))
+                    .w_full().flex().items_start().gap(px(9.)).px(px(9.)).py(px(9.))
+                    .rounded(px(8.)).bg(if card_selected { theme.accent_soft() } else { rgba(0x00000000) })
+                    .hover(|s| s.bg(theme.hover())).cursor_pointer()
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.template_selected_key = Some(key.clone());
                         this.selected_note_id = None;
@@ -286,69 +263,23 @@ impl InkwellShell {
                         this.load_note(None, window, cx);
                         cx.notify();
                     }))
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                            if event.button == MouseButton::Right {
-                                this.open_template_context_menu(&menu_key, event.position, window, cx);
-                            }
-                        }),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .text_ellipsis()
-                                    .text_size(px(13.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.text())
-                                    .child(name),
-                            )
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .px(px(6.))
-                                    .py(px(1.))
-                                    .rounded(px(4.))
-                                    .bg(if is_custom {
-                                        theme.accent_soft()
-                                    } else {
-                                        theme.hover()
-                                    })
-                                    .text_size(px(9.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(if is_custom {
-                                        theme.accent_text()
-                                    } else {
-                                        theme.text_3()
-                                    })
-                                    .child(if is_custom { "Custom" } else { "Built-in" }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(theme.text_3())
-                            .child(meta),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .line_height(relative(1.45))
-                            .text_color(theme.text_2())
-                            .child(if description.chars().count() > 160 {
-                                format!("{}…", description.chars().take(160).collect::<String>())
-                            } else {
-                                description
-                            }),
-                    )
-                    .into_any_element(),
+                    .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        if event.button == MouseButton::Right {
+                            this.open_template_context_menu(&menu_key, event.position, window, cx);
+                        }
+                    }))
+                    .child(div().flex_none().size(px(26.)).rounded(px(6.)).flex().items_center().justify_center()
+                        .bg(if is_custom || card_selected { theme.accent_soft() } else { theme.hover() })
+                        .child(icon_color(if is_custom { LucideIcon::FileText } else { LucideIcon::Sparkles },
+                            15., if card_selected || is_custom { theme.accent_text() } else { theme.text_3() })))
+                    .child(div().flex_1().min_w(px(0.)).flex().flex_col().gap(px(4.))
+                        .child(div().text_size(px(13.)).font_weight(if card_selected { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                            .text_color(theme.text()).text_ellipsis().child(name))
+                        .child(div().text_size(px(12.)).line_height(relative(1.4)).text_color(theme.text_2())
+                            .child(if description.chars().count() > 95 {
+                                format!("{}…", description.chars().take(95).collect::<String>())
+                            } else { description })))
+                    .into_any_element()
             );
         }
         div()
@@ -439,7 +370,7 @@ impl InkwellShell {
             .child(
                 self.list_footer(
                     &theme,
-                    "Select a template to preview",
+                    "Select to preview",
                     None,
                 ),
             )

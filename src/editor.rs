@@ -52,6 +52,8 @@ actions!(
         SelectWordRight,
         DeleteWordBackward,
         DeleteWordForward,
+        DeleteLineBackward,
+        DeleteLineForward,
         Newline,
         InsertTab,
         Paste,
@@ -71,6 +73,12 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("delete", Delete, ctx),
         KeyBinding::new("alt-backspace", DeleteWordBackward, ctx),
         KeyBinding::new("alt-delete", DeleteWordForward, ctx),
+        KeyBinding::new("ctrl-backspace", DeleteWordBackward, ctx),
+        KeyBinding::new("ctrl-delete", DeleteWordForward, ctx),
+        KeyBinding::new("cmd-backspace", DeleteLineBackward, ctx),
+        KeyBinding::new("cmd-delete", DeleteLineForward, ctx),
+        KeyBinding::new("cmd-alt-backspace", DeleteWordBackward, ctx),
+        KeyBinding::new("cmd-alt-delete", DeleteWordForward, ctx),
         KeyBinding::new("left", Left, ctx),
         KeyBinding::new("right", Right, ctx),
         KeyBinding::new("shift-left", SelectLeft, ctx),
@@ -79,8 +87,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-right", WordRight, ctx),
         KeyBinding::new("alt-shift-left", SelectWordLeft, ctx),
         KeyBinding::new("alt-shift-right", SelectWordRight, ctx),
-        KeyBinding::new("up", Up, ctx),
-        KeyBinding::new("down", Down, ctx),
+        KeyBinding::new("up", Up, Some("Editor && !TagPicker")),
+        KeyBinding::new("down", Down, Some("Editor && !TagPicker")),
         KeyBinding::new("shift-up", SelectUp, ctx),
         KeyBinding::new("shift-down", SelectDown, ctx),
         KeyBinding::new("home", Home, ctx),
@@ -101,7 +109,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-z", Undo, ctx),
         KeyBinding::new("shift-ctrl-z", Redo, ctx),
         KeyBinding::new("ctrl-y", Redo, ctx),
-        KeyBinding::new("enter", Newline, ctx),
+        KeyBinding::new("enter", Newline, Some("Editor && !TagPicker")),
         KeyBinding::new("tab", InsertTab, ctx),
     ];
     cx.bind_keys(bindings);
@@ -302,7 +310,26 @@ impl LayoutSnapshot {
     }
 }
 
+// Select the Unicode word under the pointer. At a word boundary, prefer
+// the preceding word when the caret is immediately after it.
+fn word_range_at(text: &str, index: usize) -> Range<usize> {
+    use unicode_segmentation::UnicodeSegmentation;
+    let index = text.floor_char_boundary(index.min(text.len()));
+    let mut previous = 0..0;
+    for (start, word) in text.split_word_bound_indices() {
+        let end = start + word.len();
+        if start == index && word.chars().all(char::is_whitespace) && previous.end == index {
+            return previous;
+        }
+        if index < end { return start..end; }
+        previous = start..end;
+    }
+    previous
+}
+
 pub struct TextEditor {
+    cursor_visible: bool,
+    blink_task: Option<gpui::Task<()>>,
     focus_handle: FocusHandle,
     config: EditorConfig,
     content: String,
@@ -325,6 +352,8 @@ impl TextEditor {
         let content = normalize_newlines(&initial.into());
         Self {
             focus_handle,
+            cursor_visible: true,
+            blink_task: None,
             config,
             content,
             selected_range: 0..0,
@@ -339,6 +368,19 @@ impl TextEditor {
             desired_col: None,
             revision: 0,
         }
+    }
+
+    fn reset_blink(&mut self, cx: &mut Context<Self>) {
+        self.cursor_visible = true;
+        self.blink_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                if this.update(cx, |editor, cx| {
+                    editor.cursor_visible = !editor.cursor_visible;
+                    cx.notify();
+                }).is_err() { break; }
+            }
+        }));
     }
 
     pub fn focus_handle_ref(&self) -> &FocusHandle {
@@ -461,9 +503,11 @@ impl TextEditor {
     }
 
     fn after_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reset_blink(cx);
         self.marked_range = None;
         self.desired_col = None;
-        self.cached_height = None;
+        // Keep the last measured wrapped height until the next paint. Clearing it
+        // collapses the scroll content to the logical line count on every edit.
         self.revision = self.revision.wrapping_add(1);
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
@@ -563,37 +607,62 @@ impl TextEditor {
     }
 
     fn prev_word_boundary(&self, offset: usize) -> usize {
-        let before = &self.content[..offset];
-        let mut last = 0;
-        let mut prev_alnum = false;
-        for (idx, ch) in before.char_indices().rev() {
-            let alnum = ch.is_alphanumeric() || ch == '_';
-            if prev_alnum && !alnum {
-                return idx + ch.len_utf8();
+        let mut chars = self.content[..offset].char_indices().rev().peekable();
+        let Some((mut start, first)) = chars.next() else { return 0; };
+        if first == '\n' { return start; }
+        let class = |c: char| if c.is_whitespace() { 0 } else if c.is_alphanumeric() || c == '_' { 1 } else { 2 };
+        if class(first) == 0 {
+            while let Some(&(i, c)) = chars.peek() {
+                if c == '\n' || class(c) != 0 { break; }
+                start = i;
+                chars.next();
             }
-            if !alnum && !prev_alnum && !ch.is_whitespace() {
-                // skip punctuation run
+            if let Some((i, c)) = chars.next() {
+                if c == '\n' { return start; }
+                start = i;
+                let kind = class(c);
+                while let Some(&(i, c)) = chars.peek() {
+                    if class(c) != kind || c == '\n' { break; }
+                    start = i;
+                    chars.next();
+                }
             }
-            last = idx;
-            prev_alnum = alnum;
+        } else {
+            let kind = class(first);
+            while let Some(&(i, c)) = chars.peek() {
+                if class(c) != kind || c == '\n' { break; }
+                start = i;
+                chars.next();
+            }
         }
-        last
+        start
     }
 
     fn next_word_boundary(&self, offset: usize) -> usize {
-        let after = &self.content[offset..];
-        let mut prev_alnum = false;
-        for (idx, ch) in after.char_indices() {
-            let alnum = ch.is_alphanumeric() || ch == '_';
-            if prev_alnum && !alnum {
-                return offset + idx;
+        let mut chars = self.content[offset..].char_indices().peekable();
+        let Some((_, first)) = chars.next() else { return self.content.len(); };
+        let class = |c: char| if c.is_whitespace() { 0 } else if c.is_alphanumeric() || c == '_' { 1 } else { 2 };
+        let mut end = offset + first.len_utf8();
+        if first == '\n' { return end; }
+        let mut kind = class(first);
+        if kind == 0 {
+            while let Some(&(i, c)) = chars.peek() {
+                if c == '\n' || class(c) != 0 { break; }
+                end = offset + i + c.len_utf8();
+                chars.next();
             }
-            if !alnum && !prev_alnum && (ch.is_whitespace() || !ch.is_alphanumeric()) && idx > 0 {
-                // keep scanning through whitespace/punctuation
+            if let Some((i, c)) = chars.next() {
+                if c == '\n' { return end; }
+                end = offset + i + c.len_utf8();
+                kind = class(c);
             }
-            prev_alnum = alnum;
         }
-        self.content.len()
+        while let Some(&(i, c)) = chars.peek() {
+            if class(c) != kind || c == '\n' { break; }
+            end = offset + i + c.len_utf8();
+            chars.next();
+        }
+        end
     }
 
     fn line_start_of(&self, offset: usize) -> usize {
@@ -698,6 +767,30 @@ impl TextEditor {
             self.replace_range(cur..next, "", cur..cur, window, cx);
         } else {
             self.delete_selection(window, cx);
+        }
+    }
+
+    fn delete_line_backward(&mut self, _: &DeleteLineBackward, window: &mut Window, cx: &mut Context<Self>) {
+        if self.config.read_only { return; }
+        if !self.selected_range.is_empty() { self.delete_selection(window, cx); return; }
+        let cursor = self.cursor_offset();
+        let mut start = self.line_start_of(cursor);
+        if start == cursor { start = self.previous_boundary(cursor); }
+        if start < cursor {
+            self.push_undo();
+            self.replace_range(start..cursor, "", start..start, window, cx);
+        }
+    }
+
+    fn delete_line_forward(&mut self, _: &DeleteLineForward, window: &mut Window, cx: &mut Context<Self>) {
+        if self.config.read_only { return; }
+        if !self.selected_range.is_empty() { self.delete_selection(window, cx); return; }
+        let cursor = self.cursor_offset();
+        let mut end = self.line_end_of(cursor);
+        if end == cursor { end = self.next_boundary(cursor); }
+        if end > cursor {
+            self.push_undo();
+            self.replace_range(cursor..end, "", cursor..cursor, window, cx);
         }
     }
 
@@ -955,7 +1048,8 @@ impl TextEditor {
         self.selection_reversed = prev.selection_reversed;
         self.marked_range = None;
         self.desired_col = None;
-        self.cached_height = None;
+        // Keep the last measured wrapped height until the next paint. Clearing it
+        // collapses the scroll content to the logical line count on every edit.
         self.revision = self.revision.wrapping_add(1);
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
@@ -978,7 +1072,8 @@ impl TextEditor {
         self.selection_reversed = next.selection_reversed;
         self.marked_range = None;
         self.desired_col = None;
-        self.cached_height = None;
+        // Keep the last measured wrapped height until the next paint. Clearing it
+        // collapses the scroll content to the logical line count on every edit.
         self.revision = self.revision.wrapping_add(1);
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
@@ -1006,7 +1101,20 @@ impl TextEditor {
         window.focus(&self.focus_handle, cx);
         window.request_virtual_keyboard();
         let idx = self.index_for_mouse(event.position);
-        if event.modifiers.shift {
+        if !event.modifiers.shift && event.click_count >= 2 {
+            let idx = self.content.floor_char_boundary(idx.min(self.content.len()));
+            let range = if event.click_count >= 3 {
+                self.line_start_of(idx)..self.line_end_of(idx)
+            } else {
+                word_range_at(&self.content, idx)
+            };
+            self.selected_range = range;
+            self.selection_reversed = false;
+            self.desired_col = None;
+            self.is_selecting = false;
+            window.notify_text_selection_changed(&self.focus_handle);
+            cx.notify();
+        } else if event.modifiers.shift {
             self.select_to(idx, window, cx);
         } else {
             self.move_to(idx, window, cx);
@@ -1641,7 +1749,14 @@ impl TextEditor {
 }
 
 impl Render for TextEditor {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.focus_handle.is_focused(window) && !self.config.read_only;
+        if focused && self.blink_task.is_none() {
+            self.reset_blink(cx);
+        } else if !focused {
+            self.blink_task = None;
+            self.cursor_visible = true;
+        }
         div()
             .key_context("Editor")
             .track_focus(&self.focus_handle)
@@ -1652,6 +1767,8 @@ impl Render for TextEditor {
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::delete_word_backward))
             .on_action(cx.listener(Self::delete_word_forward))
+            .on_action(cx.listener(Self::delete_line_backward))
+            .on_action(cx.listener(Self::delete_line_forward))
             .on_action(cx.listener(Self::left))
             .on_action(cx.listener(Self::right))
             .on_action(cx.listener(Self::select_left))
@@ -1704,7 +1821,6 @@ struct PrepaintState {
     content_len: usize,
     text_x: Pixels,
     wrap_width: Option<Pixels>,
-    background_quads: Vec<PaintQuad>,
     selection_quads: Vec<PaintQuad>,
     cursor: Option<PaintQuad>,
     gutter: Vec<GutterNumber>,
@@ -1794,7 +1910,8 @@ fn build_runs(
                 len: e - start,
                 font,
                 color: span.kind.color(theme).into(),
-                background_color: None,
+                background_color: matches!(span.kind, SyntaxKind::Highlight)
+                    .then(|| theme.highlight_background().into()),
                 underline: None,
                 strikethrough: None,
             });
@@ -1954,23 +2071,7 @@ impl Element for EditorElement {
         let total_height = y;
         let content_len = content.len();
 
-        let mut background_quads: Vec<PaintQuad> = Vec::new();
         let mut selection_quads: Vec<PaintQuad> = Vec::new();
-
-        // Active line background.
-        if let Some(active) = lines.get(active_line_index) {
-            let quad = fill(
-                Bounds::new(
-                    point(bounds.left() + px(6.), bounds.top() + active.y),
-                    size(
-                        (bounds.size.width - px(12.)).max(px(0.)),
-                        active.height,
-                    ),
-                ),
-                theme.editor_line,
-            );
-            background_quads.push(quad);
-        }
 
         // Selection quads.
         if !selected_range.is_empty() {
@@ -2036,12 +2137,12 @@ impl Element for EditorElement {
         }
 
         // Cursor.
-        let cursor = if focused && !config.read_only {
+        let cursor = if focused && !config.read_only && editor.cursor_visible {
             let p = point_for_index_in(&lines, content_len, text_x, cursor_offset, line_height);
             Some(fill(
                 Bounds::new(
-                    point(bounds.left() + p.x, bounds.top() + p.y),
-                    size(px(2.), line_height),
+                    point(bounds.left() + p.x, bounds.top() + p.y + px(3.)),
+                    size(px(1.5), line_height - px(6.)),
                 ),
                 theme.editor_caret,
             ))
@@ -2121,7 +2222,6 @@ impl Element for EditorElement {
             content_len,
             text_x,
             wrap_width,
-            background_quads,
             selection_quads,
             cursor,
             gutter,
@@ -2149,9 +2249,6 @@ impl Element for EditorElement {
             cx,
         );
 
-        for quad in prepaint.background_quads.drain(..) {
-            window.paint_quad(quad);
-        }
         for quad in prepaint.selection_quads.drain(..) {
             window.paint_quad(quad);
         }
@@ -2244,5 +2341,17 @@ mod tests {
         assert_eq!(strip_line_marker("### Heading"), (Some(MarkerMatch::Heading), 4));
         assert_eq!(strip_line_marker("> quote"), (Some(MarkerMatch::Quote), 2));
         assert_eq!(strip_line_marker("plain"), (None, 0));
+    }
+}
+
+#[cfg(test)]
+mod mouse_selection_tests {
+    use super::word_range_at;
+
+    #[test]
+    fn selects_unicode_words_and_handles_end_of_word() {
+        assert_eq!(&"hello world"[word_range_at("hello world", 3)], "hello");
+        assert_eq!(&"hello world"[word_range_at("hello world", 5)], "hello");
+        assert_eq!(&"café noir"[word_range_at("café noir", 4)], "café");
     }
 }
