@@ -134,32 +134,22 @@ templates appear at the top of the picker.
 
 ## Project structure
 
+The working tree contains the native Rust port (GPUI + gpui-icons). The original
+Electron source is preserved in the git history (branch `main`).
+
 ```
-src/main/index.ts            Electron main: windows, menu, IPC, persistence, dialogs
-src/preload/index.ts         contextBridge API exposed to the renderer
-src/renderer/src/
-  components/                sidebar, list, editor, preview, palette, pickers, templates,
-                            settings, dialogs, context menu, toasts, shared UI
-  store/useStore.ts          zustand store + actions/normalization
-  store/selectors.ts         view filtering / note ordering
-  lib/                       search, templates, markdown, notebooks, toc, fuzzy, shortcuts,
-                            export, persistence, links, text, time, editor bridge
-  data/                      seed workspace, built-in templates, themes/tag colours
-  styles.css                 theme variables + all component styles
-tests/                       Playwright _electron E2E suites (notes flows, backup/import/export)
-tests/README.md              E2E usage/notes
-docs/screenshots/            README screenshots
-electron-builder.yml         packaging configuration
-resources/                   app icon (png/icns)
-tools/make-icon.mjs          regenerates resources/icon.png
-CONTRIBUTING.md              contribution guide
-CODE_OF_CONDUCT.md           community expectations
-LICENSE                      MIT license + clean-room note
-PLAN.md                      reverse-engineering notes, feature matrix, architecture, data model,
-                            UI spec, roadmap, legal/clean-room notes
-UI-GUIDE.md                 strict visual spec of the current UI (tokens, layout, chrome,
-                            component rules, icon policy: Lucide 1.89.0 / gpuicn)
-NATIVE-PLAN.md              decision record for the native (no webview) Rust rewrite
+Cargo.toml                  Rust package manifest (gpui, gpui-platform, gpui-icons, serde)
+Cargo.lock                  lockfile
+src/main.rs                 GPUI app shell: three panes (sidebar, note list, editor),
+                            icons via gpui-icons (Lucide names)
+src/data.rs                 data model + seed loading
+src/seed.json               first-run workspace seed (notebooks, tags, notes, settings)
+PLAN.md                    reverse-engineering notes, feature matrix, architecture, data model
+UI-GUIDE.md                 strict visual spec (tokens, layout, chrome, component rules, icon policy)
+NATIVE-PLAN.md             decision record for the native (no webview) Rust rewrite
+README.md, LICENSE, CONTRIBUTING.md, CODE_OF_CONDUCT.md
+tests/ (in git history)   Electron E2E suites (not ported yet)
+docs/screenshots/          README screenshots (from git history)
 ```
 
 ## Packaging & distribution
