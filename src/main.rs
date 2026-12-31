@@ -1,4 +1,6 @@
 mod data;
+mod persist;
+mod theme;
 
 use gpui::{
     App, Bounds, Context, Render, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb,
@@ -7,43 +9,27 @@ use gpui::{
 use gpui_icons::{LucideAssetSource, LucideIcon, lucide};
 use gpui_platform::application;
 
-
-// Design tokens from UI-GUIDE.md (midnight theme).
+// Window/app background (not part of the theme token set).
 fn bg_app() -> gpui::Rgba {
     rgb(0x1b1d26)
 }
-fn bg_sidebar() -> gpui::Rgba {
-    rgb(0x14151b)
-}
-fn bg_list() -> gpui::Rgba {
-    rgb(0x191b22)
-}
-fn bg_editor() -> gpui::Rgba {
-    rgb(0x1e2029)
-}
-fn text_2() -> gpui::Rgba {
-    rgb(0xa6acbd)
-}
-fn text_3() -> gpui::Rgba {
-    rgb(0x70768a)
+
+fn icon_16(icon: LucideIcon, theme: &theme::Theme) -> impl gpui::IntoElement {
+    lucide(icon).size(px(16.)).text_color(theme.text_2())
 }
 
-fn icon_16(icon: LucideIcon) -> impl gpui::IntoElement {
-    lucide(icon).size(px(16.)).text_color(text_2())
-}
-
-fn side_row(label: &str, icon: LucideIcon) -> impl gpui::IntoElement {
+fn side_row(label: &str, icon: LucideIcon, theme: &theme::Theme) -> impl gpui::IntoElement {
     div()
         .flex()
         .items_center()
         .gap_2()
         .text_sm()
-        .child(icon_16(icon))
+        .child(icon_16(icon, theme))
         .child(format!("{label}"))
 }
 
-fn section_label(label: &str) -> impl gpui::IntoElement {
-    div().text_sm().text_color(text_2()).child(format!("{label}"))
+fn section_label(label: &str, theme: &theme::Theme) -> impl gpui::IntoElement {
+    div().text_sm().text_color(theme.text_2()).child(format!("{label}"))
 }
 
 fn nb_icon(nb: &data::Notebook) -> LucideIcon {
@@ -58,7 +44,7 @@ fn nb_icon(nb: &data::Notebook) -> LucideIcon {
     }
 }
 
-fn nb_row(nb: &data::Notebook, depth: usize) -> impl gpui::IntoElement {
+fn nb_row(nb: &data::Notebook, depth: usize, theme: &theme::Theme) -> impl gpui::IntoElement {
     let pl = px(6.0 + depth as f32 * 14.0);
     div()
         .pl(pl)
@@ -66,7 +52,7 @@ fn nb_row(nb: &data::Notebook, depth: usize) -> impl gpui::IntoElement {
         .items_center()
         .gap_2()
         .text_sm()
-        .child(icon_16(nb_icon(nb)))
+        .child(icon_16(nb_icon(nb), theme))
         .child(format!("{}", nb.name))
 }
 
@@ -93,25 +79,25 @@ fn notebook_depths(data: &data::PersistedData) -> std::collections::HashMap<Stri
     depths
 }
 
-fn sidebar(data: &data::PersistedData) -> impl gpui::IntoElement {
+fn sidebar(data: &data::PersistedData, theme: &theme::Theme) -> impl gpui::IntoElement {
     let depths = notebook_depths(data);
     div()
         .w(px(232.))
         .h_full()
-        .bg(bg_sidebar())
+        .bg(theme.sidebar())
         .flex_col()
         .gap_1()
-        .child(side_row("All Notes", LucideIcon::Inbox))
-        .child(side_row("Pinned", LucideIcon::Star))
-        .child(side_row("Templates", LucideIcon::LayoutTemplate))
-        .child(side_row("Trash", LucideIcon::Trash))
-        .child(section_label("Notebooks"))
-        .children(data.notebooks.iter().map(|nb| nb_row(nb, depths[&nb.id])))
-        .child(section_label("Tags"))
-        .children(data.tags.iter().map(tag_row))
+        .child(side_row("All Notes", LucideIcon::Inbox, theme))
+        .child(side_row("Pinned", LucideIcon::Star, theme))
+        .child(side_row("Templates", LucideIcon::LayoutTemplate, theme))
+        .child(side_row("Trash", LucideIcon::Trash, theme))
+        .child(section_label("Notebooks", theme))
+        .children(data.notebooks.iter().map(|nb| nb_row(nb, depths[&nb.id], theme)))
+        .child(section_label("Tags", theme))
+        .children(data.tags.iter().map(|t| tag_row(t)))
 }
 
-fn note_row(note: &data::Note, data: &data::PersistedData) -> impl gpui::IntoElement {
+fn note_row(note: &data::Note, data: &data::PersistedData, theme: &theme::Theme) -> impl gpui::IntoElement {
     let nb_name = data
         .notebooks
         .iter()
@@ -133,8 +119,8 @@ fn note_row(note: &data::Note, data: &data::PersistedData) -> impl gpui::IntoEle
         .flex_col()
         .gap_1()
         .child(div().flex().items_center().gap_2().text_sm().child(format!("{}", note.title)))
-        .child(div().text_xs().text_color(text_2()).child(format!("{}", excerpt)))
-        .child(div().text_xs().text_color(text_3()).child(format!("{} · {} · #{}", note.status, nb_name, note.tags.join(", "))))
+        .child(div().text_xs().text_color(theme.text_2()).child(format!("{}", excerpt)))
+        .child(div().text_xs().text_color(theme.text_3()).child(format!("{} · {} · #{}", note.status, nb_name, note.tags.join(", "))))
 }
 
 fn live_notes(data: &data::PersistedData) -> Vec<&data::Note> {
@@ -151,12 +137,12 @@ fn live_notes(data: &data::PersistedData) -> Vec<&data::Note> {
     notes
 }
 
-fn list_pane(data: &data::PersistedData) -> impl gpui::IntoElement {
+fn list_pane(data: &data::PersistedData, theme: &theme::Theme) -> impl gpui::IntoElement {
     let notes = live_notes(data);
     div()
         .w(px(318.))
         .h_full()
-        .bg(bg_list())
+        .bg(theme.list())
         .flex_col()
         .gap_1()
         .child(div()
@@ -164,18 +150,14 @@ fn list_pane(data: &data::PersistedData) -> impl gpui::IntoElement {
             .items_center()
             .justify_between()
             .child(format!("All Notes")))
-        .children(notes.iter().map(|n| note_row(n, data)))
+        .children(notes.iter().map(|n| note_row(n, data, theme)))
 }
 
-fn editor_pane(data: &data::PersistedData) -> impl gpui::IntoElement {
-    let notes = live_notes(data);
-    let first = notes.first();
-    let title = first.map(|n| n.title.clone()).unwrap_or_else(|| "Editor".to_string());
+fn editor_pane(theme: &theme::Theme) -> impl gpui::IntoElement {
     div()
         .flex_1()
-        .bg(bg_editor())
+        .bg(theme.editor())
         .flex_col()
-        .child(div().p_1().child(format!("{}", title)))
 }
 
 struct InkwellShell {
@@ -185,14 +167,17 @@ struct InkwellShell {
 impl Render for InkwellShell {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let data = &self.data;
+        // Pick the theme from the loaded settings (fall back to midnight).
+        let theme = crate::theme::find(&data.settings.themeId)
+            .unwrap_or_else(|| crate::theme::find("midnight").unwrap());
         div()
             .flex()
             .flex_row()
             .bg(bg_app())
             .size_full()
-            .child(sidebar(data))
-            .child(list_pane(data))
-            .child(editor_pane(data))
+            .child(sidebar(data, &theme))
+            .child(list_pane(data, &theme))
+            .child(editor_pane(&theme))
     }
 }
 
@@ -206,9 +191,15 @@ fn run() {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..Default::default()
                 },
-                |_, cx| cx.new(|_| InkwellShell {
-                    data: crate::data::seed_data(),
-                }),
+                |_, cx| {
+                    let data = crate::persist::load();
+                    // First run: persist the seed workspace (creates data.json
+                    // and data.backup.json).
+                    if !crate::persist::data_path().exists() {
+                        crate::persist::save(&data);
+                    }
+                    cx.new(|_| InkwellShell { data })
+                },
             )
             .detach_and_log_err(cx);
             cx.activate(true);

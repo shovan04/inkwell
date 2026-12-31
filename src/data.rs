@@ -1,11 +1,13 @@
+#![allow(dead_code)]
+
 //! Seed data (ported from the Electron seed) plus the data model.
 //!
 //! Field names follow the JSON shape (`camelCase`), matching the
 //! persistence format.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[allow(non_snake_case)]
 pub struct Notebook {
     pub id: String,
@@ -15,7 +17,7 @@ pub struct Notebook {
     pub createdAt: i64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[allow(non_snake_case)]
 pub struct Tag {
     pub id: String,
@@ -23,7 +25,7 @@ pub struct Tag {
     pub color: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[allow(non_snake_case)]
 pub struct Note {
     pub id: String,
@@ -42,14 +44,14 @@ pub struct Note {
     pub trashedFromBookId: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[allow(non_snake_case)]
 pub struct ThemeAppearance {
     pub dark: String,
     pub light: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[allow(non_snake_case)]
 pub struct Settings {
     pub themeId: String,
@@ -71,7 +73,7 @@ pub struct Settings {
     pub sidebarVisible: bool,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[allow(non_snake_case)]
 pub struct PersistedData {
     pub notebooks: Vec<Notebook>,

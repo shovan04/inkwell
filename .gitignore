@@ -11,3 +11,5 @@ coverage
 .env.*
 !.env.example
 /target
+data.json
+data.backup.json

@@ -143,6 +143,8 @@ Cargo.lock                  lockfile
 src/main.rs                 GPUI app shell: three panes (sidebar, note list, editor),
                             icons via gpui-icons (Lucide names)
 src/data.rs                 data model + seed loading
+src/theme.rs                the 8 themes (shell tokens)
+src/persist.rs              data.json load/save (atomic write, backup on first save)
 src/seed.json               first-run workspace seed (notebooks, tags, notes, settings)
 PLAN.md                    reverse-engineering notes, feature matrix, architecture, data model
 UI-GUIDE.md                 strict visual spec (tokens, layout, chrome, component rules, icon policy)
