@@ -21,6 +21,8 @@ pub struct Inline {
     pub code: bool,
     pub link: Option<String>,
     pub math: bool,
+    /// Footnote reference label, rendered as a superscript when set.
+    pub sup: Option<String>,
 }
 
 impl Inline {
@@ -33,6 +35,7 @@ impl Inline {
             code: false,
             link: None,
             math: false,
+            sup: None,
         }
     }
 }
@@ -67,6 +70,10 @@ pub enum Block {
     },
     Rule,
     Html(String),
+    Footnote {
+        label: String,
+        blocks: Vec<Block>,
+    },
 }
 
 // ---- text preprocessing ----
@@ -193,6 +200,7 @@ fn push_inline(out: &mut Vec<Inline>, mut inline: Inline) {
         && last.code == inline.code
         && last.link == inline.link
         && last.math == inline.math
+        && last.sup == inline.sup
     {
         last.text.push_str(&inline.text);
         return;
@@ -280,6 +288,7 @@ fn parse_inlines(events: &[Event], pos: &mut usize) -> Vec<Inline> {
                         code: false,
                         link: link.clone(),
                         math: false,
+                        sup: None,
                     },
                 );
                 *pos += 1;
@@ -295,6 +304,7 @@ fn parse_inlines(events: &[Event], pos: &mut usize) -> Vec<Inline> {
                         code: true,
                         link: link.clone(),
                         math: false,
+                        sup: None,
                     },
                 );
                 *pos += 1;
@@ -310,6 +320,7 @@ fn parse_inlines(events: &[Event], pos: &mut usize) -> Vec<Inline> {
                         code: true,
                         link: None,
                         math: true,
+                        sup: None,
                     },
                 );
                 *pos += 1;
@@ -325,6 +336,7 @@ fn parse_inlines(events: &[Event], pos: &mut usize) -> Vec<Inline> {
                         code: false,
                         link: link.clone(),
                         math: false,
+                        sup: None,
                     },
                 );
                 *pos += 1;
@@ -340,11 +352,28 @@ fn parse_inlines(events: &[Event], pos: &mut usize) -> Vec<Inline> {
                         code: false,
                         link: link.clone(),
                         math: false,
+                        sup: None,
                     },
                 );
                 *pos += 1;
             }
-            Event::TaskListMarker(_) | Event::FootnoteReference(_) | Event::Rule => {
+            Event::FootnoteReference(label) => {
+                push_inline(
+                    &mut out,
+                    Inline {
+                        text: label.to_string(),
+                        bold: false,
+                        italic: false,
+                        strike: false,
+                        code: false,
+                        link: None,
+                        math: false,
+                        sup: Some(label.to_string()),
+                    },
+                );
+                *pos += 1;
+            }
+            Event::TaskListMarker(_) | Event::Rule => {
                 *pos += 1;
             }
             Event::Html(_) => {
@@ -364,6 +393,7 @@ fn parse_inlines(events: &[Event], pos: &mut usize) -> Vec<Inline> {
 
 fn parse_blocks(events: &[Event], pos: &mut usize) -> Vec<Block> {
     let mut blocks = Vec::new();
+    let mut footnotes: Vec<(String, Vec<Block>)> = Vec::new();
     while *pos < events.len() {
         match &events[*pos] {
             Event::End(_) => break,
@@ -372,6 +402,18 @@ fn parse_blocks(events: &[Event], pos: &mut usize) -> Vec<Block> {
                 *pos += 1;
             }
             Event::Start(Tag::Paragraph) => {
+                if let Some(Event::DisplayMath(math)) = events.get(*pos + 1) {
+                    let code = math.to_string();
+                    *pos += 2;
+                    if *pos < events.len() {
+                        *pos += 1; // End(Paragraph)
+                    }
+                    blocks.push(Block::Code {
+                        lang: "math".into(),
+                        code,
+                    });
+                    continue;
+                }
                 *pos += 1;
                 let inlines = parse_inlines(events, pos);
                 if *pos < events.len() {
@@ -555,12 +597,16 @@ fn parse_blocks(events: &[Event], pos: &mut usize) -> Vec<Block> {
                 *pos += 1;
             }
             Event::Start(Tag::FootnoteDefinition(_)) => {
+                let label = match &events[*pos] {
+                    Event::Start(Tag::FootnoteDefinition(label)) => label.to_string(),
+                    _ => String::new(),
+                };
                 *pos += 1;
                 let inner = parse_blocks(events, pos);
                 if *pos < events.len() {
                     *pos += 1;
                 }
-                blocks.extend(inner);
+                footnotes.push((label, inner));
             }
             Event::Start(_) => {
                 skip_tag(events, pos);
@@ -568,6 +614,15 @@ fn parse_blocks(events: &[Event], pos: &mut usize) -> Vec<Block> {
             _ => {
                 *pos += 1;
             }
+        }
+    }
+    if !footnotes.is_empty() {
+        blocks.push(Block::Heading {
+            level: 3,
+            inlines: vec![Inline::plain("Footnotes")],
+        });
+        for (label, inner) in footnotes {
+            blocks.push(Block::Footnote { label, blocks: inner });
         }
     }
     blocks
@@ -850,6 +905,59 @@ mod tests {
         assert!(flipped.contains("- [ ] nope"));
         assert!(flipped.contains("- [x] yes"));
         assert!(toggle_task_at(body, 1).is_none());
+    }
+
+    #[test]
+    fn footnotes_are_collected_at_the_end() {
+        let body = "Text with a note.[^1]\n\n[^1]: The footnote text.\n";
+        let blocks = parse_markdown(body, &no_wiki);
+        let Block::Paragraph(inlines) = &blocks[0] else {
+            panic!("expected paragraph, got {blocks:?}");
+        };
+        assert!(
+            inlines.iter().any(|i| i.sup.as_deref() == Some("1")),
+            "footnote reference should be superscript: {inlines:?}"
+        );
+        assert!(
+            matches!(
+                &blocks[blocks.len() - 2],
+                Block::Heading { level: 3, inlines }
+                    if inlines.iter().any(|i| i.text == "Footnotes")
+            ),
+            "expected a Footnotes heading: {blocks:?}"
+        );
+        match blocks.last() {
+            Some(Block::Footnote { label, blocks: inner }) => {
+                assert_eq!(label, "1");
+                assert!(
+                    inner
+                        .iter()
+                        .any(|b| matches!(b, Block::Paragraph(inlines) if inlines.iter().any(|i| i.text.contains("footnote text"))))
+                );
+            }
+            other => panic!("expected footnote, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn display_math_becomes_math_block() {
+        let blocks = parse_markdown("$$\nx = 1\n$$\n", &no_wiki);
+        match &blocks[0] {
+            Block::Code { lang, code } => {
+                assert_eq!(lang, "math");
+                assert!(code.contains("x = 1"));
+            }
+            other => panic!("expected math code block, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn inline_math_is_marked() {
+        let blocks = parse_markdown("The value is $x^2$ here.", &no_wiki);
+        let Block::Paragraph(inlines) = &blocks[0] else {
+            panic!("expected paragraph");
+        };
+        assert!(inlines.iter().any(|i| i.math && i.text.contains("x^2")));
     }
 
     #[test]
