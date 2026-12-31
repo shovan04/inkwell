@@ -1,5 +1,8 @@
 mod data;
+mod editor;
+mod highlight;
 mod persist;
+mod preview;
 mod theme;
 
 use gpui::{
