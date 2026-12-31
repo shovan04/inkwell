@@ -319,12 +319,13 @@ impl InkwellShell {
             .flex()
             .flex_col()
             .gap(px(2.))
-            .p_2()
+            .p(px(8.))
+            .pb(px(16.))
             .w(px(232.))
             .flex_1()
             .min_h(px(0.))
             .overflow_y_scroll()
-            .flex_shrink_0()
+            .track_scroll(&self.sidebar_scroll)
             .bg(theme.sidebar())
             .border_r_1()
             .border_color(theme.border_subtle())
@@ -516,11 +517,12 @@ impl InkwellShell {
         }
         let footer = div()
             .flex_none()
+            .flex_shrink_0()
             .flex()
             .flex_col()
-            .gap(px(6.))
-            .px(px(10.))
-            .py(px(8.))
+            .gap(px(4.))
+            .px(px(8.))
+            .py(px(6.))
             .border_t_1()
             .border_color(theme.border_subtle())
             .child(
@@ -552,10 +554,10 @@ impl InkwellShell {
                             .id("sidebar-commands")
                             .flex()
                             .items_center()
-                            .gap(px(5.))
-                            .h(px(26.))
-                            .px(px(7.))
-                            .rounded(px(5.))
+                            .gap(px(4.))
+                            .h(px(28.))
+                            .px(px(8.))
+                            .rounded(px(6.))
                             .text_size(px(11.5))
                             .text_color(theme.text_3())
                             .cursor_pointer()
@@ -574,43 +576,51 @@ impl InkwellShell {
                     )
                     .child(
                         div()
-                            .id("sidebar-settings")
-                            .size(px(24.))
-                            .rounded(px(5.))
                             .flex()
                             .items_center()
-                            .justify_center()
-                            .text_color(theme.text_3())
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
-                            .child(icon_color(LucideIcon::Settings, 15., theme.text_3()))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_settings(window, cx);
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("sidebar-hide")
-                            .size(px(24.))
-                            .rounded(px(5.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_color(theme.text_3())
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
-                            .child(icon_color(LucideIcon::PanelLeftClose, 15., theme.text_3()))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.data.settings.sidebarVisible = false;
-                                this.persist();
-                                cx.notify();
-                            })),
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .id("sidebar-settings")
+                                    .size(px(28.))
+                                    .rounded(px(6.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(theme.text_3())
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+                                    .child(icon_color(LucideIcon::Settings, 16., theme.text_3()))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_settings(window, cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("sidebar-hide")
+                                    .size(px(28.))
+                                    .rounded(px(6.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(theme.text_3())
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+                                    .child(icon_color(LucideIcon::PanelLeftClose, 16., theme.text_3()))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.data.settings.sidebarVisible = false;
+                                        this.persist();
+                                        cx.notify();
+                                    })),
+                            ),
                     ),
             );
         let sidebar = div()
             .flex()
             .flex_col()
             .h_full()
+            .min_h(px(0.))
+            .overflow_hidden()
             .w(px(232.))
             .flex_shrink_0()
             .bg(theme.sidebar())

@@ -17,16 +17,20 @@ impl InkwellShell {
     }
 
     pub(super) fn open_link_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.capture_overlay_focus(window, cx);
         self.link_picker_open = true;
         self.link_picker_query.clear();
         self.link_picker_active = 0;
         self.menu = None;
-        window.focus(&self.link_picker_focus, cx);
+        self.link_picker_scroll.scroll_to_item(0);
+        let focus = self.link_picker_focus.clone();
+        self.focus_after_open(focus, window, cx);
         cx.notify();
     }
 
     pub(super) fn close_link_picker(&mut self, cx: &mut Context<Self>) {
         self.link_picker_open = false;
+        self.overlay_focus_pending = true;
         cx.notify();
     }
 
@@ -40,7 +44,7 @@ impl InkwellShell {
         let ks = &event.keystroke;
         match ks.key.as_str() {
             "escape" => self.close_link_picker(cx),
-            "enter" => {
+            "enter" | "return" | "\r" => {
                 let Some(note) = notes
                     .get(self.link_picker_active.min(notes.len().saturating_sub(1)))
                 else {
@@ -53,11 +57,13 @@ impl InkwellShell {
             "backspace" => {
                 self.link_picker_query.pop();
                 self.link_picker_active = 0;
+                self.link_picker_scroll.scroll_to_item(0);
                 cx.notify();
             }
             "arrow_down" | "down" => {
                 if !notes.is_empty() {
                     self.link_picker_active = (self.link_picker_active + 1) % notes.len();
+                    self.link_picker_scroll.scroll_to_item(self.link_picker_active);
                     cx.notify();
                 }
             }
@@ -65,6 +71,7 @@ impl InkwellShell {
                 if !notes.is_empty() {
                     self.link_picker_active =
                         (self.link_picker_active + notes.len() - 1) % notes.len();
+                    self.link_picker_scroll.scroll_to_item(self.link_picker_active);
                     cx.notify();
                 }
             }
@@ -75,6 +82,7 @@ impl InkwellShell {
                 if let Some(text) = &ks.key_char {
                     self.link_picker_query.push_str(text);
                     self.link_picker_active = 0;
+                    self.link_picker_scroll.scroll_to_item(0);
                     cx.notify();
                 }
             }

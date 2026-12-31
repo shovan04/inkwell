@@ -10,6 +10,89 @@ impl InkwellShell {
         } else {
             self.palette_query.clone()
         };
+        let empty = items.is_empty();
+        let mut list = div()
+            .id("palette-list")
+            .max_h(px(420.))
+            .overflow_y_scroll()
+            .track_scroll(&self.palette_scroll)
+            .p(px(4.))
+            .flex()
+            .flex_col()
+            .gap(px(2.));
+        if empty {
+            list = list.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(5.))
+                    .px(px(20.))
+                    .py(px(28.))
+                    .text_center()
+                    .text_size(px(12.5))
+                    .text_color(theme.text_3())
+                    .child(icon_color(LucideIcon::Search, 20., theme.text_3()))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text())
+                            .child("No results"),
+                    )
+                    .child(if self.palette_query.trim().is_empty() {
+                        "Type to search commands, notebooks, tags, and notes.".to_string()
+                    } else {
+                        format!(
+                            "Nothing matches “{}”. Try fewer characters.",
+                            self.palette_query.trim()
+                        )
+                    }),
+            );
+        }
+        for (i, item) in items.iter().enumerate() {
+            let is_selected = i == selected;
+            let bg = if is_selected {
+                theme.accent_soft()
+            } else {
+                rgba(0x00000000)
+            };
+            list = list.child(
+                div()
+                    .id(("palette-item", i))
+                    .h(px(42.))
+                    .px_3()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .rounded(px(8.))
+                    .bg(bg)
+                    .hover(|s| s.bg(theme.hover()))
+                    .child(
+                        lucide(item.icon)
+                            .size(px(16.))
+                            .text_color(theme.text_2()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .text_ellipsis()
+                            .text_size(px(13.))
+                            .text_color(theme.text())
+                            .child(item.label.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(theme.text_3())
+                            .child(item.hint.clone()),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.activate_item(i, window, cx);
+                    })),
+            );
+        }
         deferred(
             anchored()
                 .position(point(px(350.), px(120.)))
@@ -45,58 +128,42 @@ impl InkwellShell {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(15.))
-                                        .text_color(theme.text())
-                                        .child(query_display),
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(1.))
+                                        .when(query_display == "Search commands, notebooks, tags, notes…", |el| {
+                                            el.child(
+                                                div()
+                                                    .w(px(1.5))
+                                                    .h(px(17.))
+                                                    .bg(theme.text()),
+                                            )
+                                        })
+                                        .child(
+                                            div()
+                                                .text_size(px(15.))
+                                                .text_color(if self.palette_query.is_empty() {
+                                                    theme.text_3()
+                                                } else {
+                                                    theme.text()
+                                                })
+                                                .child(query_display),
+                                        )
+                                        .when(!self.palette_query.is_empty(), |el| {
+                                            el.child(
+                                                div()
+                                                    .w(px(1.5))
+                                                    .h(px(17.))
+                                                    .bg(theme.text()),
+                                            )
+                                        }),
                                 ),
                         )
                         .child(
                             div()
                                 .border_t_1()
                                 .border_color(theme.border_subtle())
-                                .p_1()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.))
-                                .children(items.iter().enumerate().map(|(i, item)| {
-                                    let is_selected = i == selected;
-                                    let bg = if is_selected {
-                                        theme.accent_soft()
-                                    } else {
-                                        rgba(0x00000000)
-                                    };
-                                    div()
-                                        .id(("palette-item", i))
-                                        .h(px(42.))
-                                        .px_3()
-                                        .flex()
-                                        .items_center()
-                                        .gap_3()
-                                        .rounded(px(8.))
-                                        .bg(bg)
-                                        .hover(|s| s.bg(theme.hover()))
-                                        .child(
-                                            lucide(item.icon)
-                                                .size(px(16.))
-                                                .text_color(theme.text_2()),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .text_size(px(13.))
-                                                .text_color(theme.text())
-                                                .child(item.label.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(11.))
-                                                .text_color(theme.text_3())
-                                                .child(item.hint.clone()),
-                                        )
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.activate_item(i, window, cx);
-                                        }))
-                                })),
+                                .child(list),
                         ),
                 ),
         )
@@ -325,6 +392,7 @@ impl InkwellShell {
             .unwrap_or_default();
         let mut list_rows: Vec<AnyElement> = Vec::new();
         let mut last_category = String::new();
+        let mut row_index = 0usize;
         for (index, (group, entry)) in entries.iter().enumerate() {
             if *group != last_category {
                 list_rows.push(
@@ -339,16 +407,23 @@ impl InkwellShell {
                         .into_any_element(),
                 );
                 last_category = group.clone();
+                row_index += 1;
             }
             let active = index == selected_index;
             let name = entry.name.clone();
             let description = entry.description.clone();
-            let meta = format!(
-                "{} · {} · {}",
-                entry.category,
-                status_label(&entry.status),
-                entry.tags.join(", ")
-            );
+            let mut meta_parts = vec![entry.category.clone()];
+            let status = status_label(&entry.status);
+            if status != "No status" {
+                meta_parts.push(status.to_string());
+            }
+            if entry.tags.is_empty() {
+                meta_parts.push("No tags".to_string());
+            } else {
+                meta_parts.push(entry.tags.join(", "));
+            }
+            let meta = meta_parts.join(" · ");
+            let this_row = row_index;
             list_rows.push(
                 div()
                     .id(SharedString::from(format!("template-picker-row-{index}")))
@@ -367,6 +442,7 @@ impl InkwellShell {
                     .hover(|s| s.bg(theme.hover()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.template_picker_active = index;
+                        this.template_picker_scroll.scroll_to_item(this_row);
                         cx.notify();
                     }))
                     .child(
@@ -412,6 +488,7 @@ impl InkwellShell {
                     )
                     .into_any_element(),
             );
+            row_index += 1;
         }
         if entries.is_empty() {
             list_rows.push(
@@ -635,6 +712,7 @@ impl InkwellShell {
                     .w(px(900.))
                     .max_w_full()
                     .h(px(580.))
+                    .max_h_full()
                     .flex()
                     .flex_col()
                     .bg(theme.elevated())
@@ -704,6 +782,9 @@ impl InkwellShell {
                             .child(
                                 div()
                                     .flex_1()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(1.))
                                     .text_size(px(13.))
                                     .text_color(if self.template_picker_query.is_empty() {
                                         theme.text_3()
@@ -714,7 +795,8 @@ impl InkwellShell {
                                         "Search templates…".to_string()
                                     } else {
                                         self.template_picker_query.clone()
-                                    }),
+                                    })
+                                    .child(div().w(px(1.5)).h(px(15.)).bg(theme.text())),
                             )
                             .child(
                                 div()
@@ -737,6 +819,7 @@ impl InkwellShell {
                                     .flex_shrink_0()
                                     .h_full()
                                     .overflow_y_scroll()
+                                    .track_scroll(&self.template_picker_scroll)
                                     .px(px(8.))
                                     .py(px(6.))
                                     .track_focus(&self.template_picker_focus)
@@ -905,6 +988,9 @@ impl InkwellShell {
                             .child(
                                 div()
                                     .flex_1()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(1.))
                                     .text_size(px(13.))
                                     .text_color(if self.link_picker_query.is_empty() {
                                         theme.text_3()
@@ -915,7 +1001,8 @@ impl InkwellShell {
                                         "Search notes…".to_string()
                                     } else {
                                         self.link_picker_query.clone()
-                                    }),
+                                    })
+                                    .child(div().w(px(1.5)).h(px(15.)).bg(theme.text())),
                             )
                             .child(
                                 div()
@@ -930,6 +1017,7 @@ impl InkwellShell {
                             .flex_1()
                             .min_h(px(0.))
                             .overflow_y_scroll()
+                            .track_scroll(&self.link_picker_scroll)
                             .px(px(8.))
                             .py(px(6.))
                             .track_focus(&self.link_picker_focus)
@@ -967,6 +1055,8 @@ impl InkwellShell {
             .child(
                 div()
                     .id("dialog-card")
+                    .track_focus(&self.dialog_focus)
+                    .on_key_down(cx.listener(Self::dialog_key_down))
                     .w(px(460.))
                     .max_w_full()
                     .flex()
@@ -1052,6 +1142,7 @@ impl InkwellShell {
                         div()
                             .id("dialog-body")
                             .flex_none()
+                            .max_h(px(420.))
                             .overflow_y_scroll()
                             .px(px(20.))
                             .py(px(4.))

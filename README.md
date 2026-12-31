@@ -94,6 +94,7 @@ chip shows whether the filter is view-scoped or global.
 | Bold / italic / strikethrough / code / inline code | ⌘B / ⌘I / ⌘⇧X / ⌘⇧C / ⌥⌘C |
 | Code block / H1–H4 / bullet & numbered lists / task / quote | ⌥⌘C / ⌥⌘1–4 / ⌘⇧7–9 / ⌘⇧. |
 | Pin / duplicate / trash / select all | ⌘⇧P / ⌘D / ⌘⌫ / ⌘A |
+| Delete permanently (Trash only, with confirmation) | ⌥⌘⌫ |
 | Back / forward (note history) | ⌘←/→ (Alt+←/→ elsewhere) |
 | Editor formats | apply inside the editor (Markdown-aware); list view actions use the context menus |
 

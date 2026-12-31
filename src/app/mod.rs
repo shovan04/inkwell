@@ -21,7 +21,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight,
     HighlightStyle, KeyBinding, KeyDownEvent, MouseButton, Point, Render, Rgba, SharedString,
-    StyledText, Subscription, Window, Pixels,
+    ScrollHandle, StyledText, Subscription, Window, Pixels,
     WindowBounds, WindowOptions, actions, anchored, deferred, div, point, prelude::*, px, relative,
     rgb, rgba, size,
 };
@@ -72,6 +72,7 @@ enum ShortcutId {
     Pin,
     Duplicate,
     Trash,
+    DeletePermanently,
     SelectAll,
     Back,
     Forward,
@@ -965,15 +966,18 @@ struct InkwellShell {
     settings_open: bool,
     settings_tab: SettingsTab,
     settings_focus: FocusHandle,
+    settings_scroll: ScrollHandle,
     template_picker_open: bool,
     template_picker_active: usize,
     template_picker_focus: FocusHandle,
+    template_picker_scroll: ScrollHandle,
     template_picker_query: String,
     template_picker_target: Option<String>,
     link_picker_open: bool,
     link_picker_query: String,
     link_picker_active: usize,
     link_picker_focus: FocusHandle,
+    link_picker_scroll: ScrollHandle,
     history_past: Vec<String>,
     history_future: Vec<String>,
     editor_mode: EditorMode,
@@ -985,7 +989,16 @@ struct InkwellShell {
     palette_query: String,
     palette_selected: usize,
     palette_focus: FocusHandle,
+    palette_scroll: ScrollHandle,
     search_focus: FocusHandle,
+    list_focus: FocusHandle,
+    sidebar_scroll: ScrollHandle,
+    note_list_scroll: ScrollHandle,
+    editor_scroll: ScrollHandle,
+    overlay_return_focus: Option<FocusHandle>,
+    overlay_focus_pending: bool,
+    caret_scroll_pending: bool,
+    last_caret_key: (usize, usize, usize, usize),
     root_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -1095,6 +1108,7 @@ impl InkwellShell {
         let root_focus = cx.focus_handle();
         let palette_focus = cx.focus_handle();
         let search_focus = cx.focus_handle();
+        let list_focus = cx.focus_handle();
         let dialog_focus = cx.focus_handle();
         let tag_popover_focus = cx.focus_handle();
         let menu_focus = cx.focus_handle();
@@ -1212,22 +1226,34 @@ impl InkwellShell {
             settings_open: false,
             settings_tab: SettingsTab::General,
             settings_focus,
+            settings_scroll: ScrollHandle::new(),
             template_picker_open: false,
             template_picker_active: 0,
             template_picker_focus,
+            template_picker_scroll: ScrollHandle::new(),
             template_picker_query: String::new(),
             template_picker_target: None,
             link_picker_open: false,
             link_picker_query: String::new(),
             link_picker_active: 0,
             link_picker_focus,
+            link_picker_scroll: ScrollHandle::new(),
             history_past: Vec::new(),
             history_future: Vec::new(),
             palette_open: false,
             palette_query: String::new(),
             palette_selected: 0,
             palette_focus,
+            palette_scroll: ScrollHandle::new(),
             search_focus,
+            list_focus,
+            sidebar_scroll: ScrollHandle::new(),
+            note_list_scroll: ScrollHandle::new(),
+            editor_scroll: ScrollHandle::new(),
+            overlay_return_focus: None,
+            overlay_focus_pending: false,
+            caret_scroll_pending: false,
+            last_caret_key: (0, 0, 0, 0),
             root_focus,
             _subscriptions: vec![title_sub, body_sub],
         }
@@ -1240,6 +1266,123 @@ impl InkwellShell {
 
     fn persist(&self) {
         crate::persist::save(&self.data);
+    }
+
+    fn any_overlay_open(&self) -> bool {
+        self.palette_open
+            || self.settings_open
+            || self.template_picker_open
+            || self.link_picker_open
+            || self.dialog.is_some()
+            || self.menu.is_some()
+    }
+
+    /// Remember what had focus before an overlay opened so closing it can
+    /// return the user to the control that launched it.
+    fn capture_overlay_focus(&mut self, window: &Window, cx: &App) {
+        let overlay_focused = self.palette_focus.is_focused(window)
+            || self.settings_focus.is_focused(window)
+            || self.template_picker_focus.is_focused(window)
+            || self.link_picker_focus.is_focused(window)
+            || self.dialog_focus.is_focused(window)
+            || self.menu_focus.is_focused(window);
+        if !overlay_focused {
+            let current = window.focused(cx).or_else(|| {
+                if self.body_editor.read(cx).is_focused(window) {
+                    Some(self.body_editor.read(cx).focus_handle_ref().clone())
+                } else if self.title_editor.read(cx).is_focused(window) {
+                    Some(self.title_editor.read(cx).focus_handle_ref().clone())
+                } else if self.search_focus.is_focused(window) {
+                    Some(self.search_focus.clone())
+                } else if self.list_focus.is_focused(window) {
+                    Some(self.list_focus.clone())
+                } else {
+                    None
+                }
+            });
+            if let Some(focused) = current {
+                self.overlay_return_focus = Some(focused);
+            }
+        }
+    }
+
+    /// Focusing a handle before its element has been mounted is a no-op, so
+    /// overlays request focus for the frame after they first render.
+    fn focus_after_open(&mut self, handle: FocusHandle, window: &Window, cx: &mut Context<Self>) {
+        cx.defer_in(window, move |_this, window, cx| {
+            window.focus(&handle, cx);
+        });
+    }
+
+    fn restore_overlay_focus_if_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.overlay_focus_pending {
+            return;
+        }
+        self.overlay_focus_pending = false;
+        if self.any_overlay_open() {
+            return;
+        }
+        // An action that ran while closing the overlay may already have moved
+        // focus somewhere useful (a new note's title, the editor after a note
+        // switch, the search field). Keep that instead of pulling focus back.
+        if self.title_editor.read(cx).is_focused(window)
+            || self.body_editor.read(cx).is_focused(window)
+            || self.search_focus.is_focused(window)
+            || self.list_focus.is_focused(window)
+        {
+            self.overlay_return_focus = None;
+            return;
+        }
+        let target = self.overlay_return_focus.take().unwrap_or_else(|| {
+            if self.selected_note().is_some_and(|note| note.deletedAt.is_none()) {
+                self.body_editor.read(cx).focus_handle_ref().clone()
+            } else {
+                self.list_focus.clone()
+            }
+        });
+        window.focus(&target, cx);
+    }
+
+    /// Keep the editor caret inside the scroll viewport after typing, clicking,
+    /// or moving with the keyboard. Called during render, when bounds from the
+    /// previous frame are available.
+    fn scroll_caret_into_view(&mut self, cx: &mut Context<Self>) {
+        if !self.caret_scroll_pending {
+            return;
+        }
+        let Some((caret, line_height)) = self.body_editor.read(cx).caret_geometry() else {
+            return;
+        };
+        let viewport = self.editor_scroll.bounds();
+        if viewport.size.height <= px(1.) {
+            return;
+        }
+        let offset = self.editor_scroll.offset();
+        let margin = px(12.);
+        let visible_top = viewport.top() + offset.y;
+        let visible_bottom = viewport.bottom() - margin;
+        if caret.y >= visible_top + margin && caret.y + line_height <= visible_bottom {
+            self.caret_scroll_pending = false;
+            return;
+        }
+        // The first frames do not know the content height yet. Keep the
+        // request pending until the scroll range is real, otherwise the caret
+        // request would be clamped to zero and silently dropped.
+        if self.editor_scroll.max_offset().y <= px(0.) {
+            return;
+        }
+        let mut next_y = offset.y;
+        if caret.y < visible_top + margin {
+            next_y += (visible_top + margin) - caret.y;
+        } else if caret.y + line_height > visible_bottom {
+            next_y -= (caret.y + line_height) - visible_bottom;
+        }
+        next_y = next_y.min(px(0.));
+        if next_y != offset.y {
+            self.editor_scroll
+                .set_offset(point(offset.x, next_y));
+        }
+        self.caret_scroll_pending = false;
     }
 
     fn toggle_distraction_free(&mut self, _: &ToggleDistractionFree, window: &mut Window, cx: &mut Context<Self>) {
@@ -1355,10 +1498,13 @@ impl InkwellShell {
     }
 
     fn open_palette_with_query(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.capture_overlay_focus(window, cx);
         self.palette_open = true;
         self.palette_query = query.to_string();
         self.palette_selected = 0;
-        window.focus(&self.palette_focus, cx);
+        self.palette_scroll.scroll_to_item(0);
+        let focus = self.palette_focus.clone();
+        self.focus_after_open(focus, window, cx);
         cx.notify();
     }
 
@@ -1367,6 +1513,7 @@ impl InkwellShell {
 
 impl Render for InkwellShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.restore_overlay_focus_if_pending(window, cx);
         let preview_needed = self.editor_mode != EditorMode::Edit;
         let body_snapshot = self
             .selected_note()
@@ -1403,7 +1550,7 @@ impl Render for InkwellShell {
             root = root.child(self.render_list(window, cx));
         }
 
-        let editor = self.render_editor(&blocks, cx);
+        let editor = self.render_editor(&blocks, window, cx);
         if self.distraction_free {
             root = root.justify_center().child(
                 div()
@@ -1545,6 +1692,14 @@ fn bind_shortcuts(cx: &mut App) {
     bind_mod!(cx, ShortcutId::Pin, "p", shift);
     bind_mod!(cx, ShortcutId::Duplicate, "d");
     bind_mod!(cx, ShortcutId::Trash, "backspace");
+    // macOS reports the Delete key as `backspace`; Option+Command+Delete is
+    // `cmd-alt-backspace`. Forward-delete keyboards report `delete`.
+    bind_mod!(cx, ShortcutId::DeletePermanently, "backspace", alt);
+    if cfg!(target_os = "macos") {
+        bind_run(cx, ShortcutId::DeletePermanently, "cmd-alt-delete");
+    } else {
+        bind_run(cx, ShortcutId::DeletePermanently, "ctrl-alt-delete");
+    }
     bind_mod!(cx, ShortcutId::SelectAll, "a");
     if cfg!(target_os = "macos") {
         bind_run(cx, ShortcutId::Back, "cmd-left");

@@ -473,7 +473,13 @@ impl InkwellShell {
         window.focus(&focus, cx);
     }
 
-    pub(super) fn render_editor(&self, blocks: &[Block], cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_editor(
+        &mut self,
+        blocks: &[Block],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.scroll_caret_into_view(cx);
         let theme = self.current_theme();
         let Some(note) = self.selected_note().cloned() else {
             return div()
@@ -492,6 +498,7 @@ impl InkwellShell {
         let status_menu_id = note_id.clone();
         let read_only = note.deletedAt.is_some();
         let show_toolbar = self.data.settings.showToolbar && !read_only && self.editor_mode != EditorMode::Preview;
+        let title_focused = self.title_editor.read(cx).is_focused(window);
 
         let mut section = div()
             .relative()
@@ -520,6 +527,12 @@ impl InkwellShell {
                     .flex_1()
                     .min_w(px(0.))
                     .h(px(32.))
+                    .rounded(px(6.))
+                    .when(title_focused, |el| {
+                        el.bg(theme.input())
+                            .border_1()
+                            .border_color(theme.accent())
+                    })
                     .child(self.title_editor.clone()),
             );
         if !read_only {
@@ -677,6 +690,7 @@ impl InkwellShell {
                 .flex_1()
                 .min_w(px(0.))
                 .min_h(px(0.))
+                .h_full()
                 .flex()
                 .flex_col()
                 .overflow_hidden()
@@ -686,6 +700,7 @@ impl InkwellShell {
                         .flex_1()
                         .min_h(px(0.))
                         .overflow_y_scroll()
+                        .track_scroll(&self.editor_scroll)
                         .pl(px(12.))
                         .pr(px(26.))
                         .pt(px(10.))
@@ -707,7 +722,7 @@ impl InkwellShell {
                 cx,
                 &mut tasks,
             );
-            div().flex_1().min_w(px(0.)).min_h(px(0.)).overflow_hidden().bg(theme.editor()).child(
+            div().flex_1().min_w(px(0.)).min_h(px(0.)).h_full().overflow_hidden().bg(theme.editor()).child(
                 div().id("preview-scroll").size_full().overflow_y_scroll().child(
                     div()
                         .max_w(px(780.))

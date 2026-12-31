@@ -118,7 +118,7 @@ impl InkwellShell {
         let ks = &event.keystroke;
         match ks.key.as_str() {
             "escape" => self.close_tag_popover(cx),
-            "enter" => self.commit_tag_popover(window, cx),
+            "enter" | "return" | "\r" => self.commit_tag_popover(window, cx),
             "arrow_down" | "down" => {
                 let count = self.tag_popover_tags().len()
                     + usize::from(self.tag_popover_can_create());

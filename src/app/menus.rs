@@ -8,6 +8,7 @@ impl InkwellShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.capture_overlay_focus(window, cx);
         self.link_picker_open = false;
         self.settings_open = false;
         self.menu = Some(AppMenu {
@@ -17,13 +18,15 @@ impl InkwellShell {
         });
         self.menu_active = None;
         self.tag_popover_open = false;
-        window.focus(&self.menu_focus, cx);
+        let focus = self.menu_focus.clone();
+        self.focus_after_open(focus, window, cx);
         cx.notify();
     }
 
     pub(super) fn close_menu(&mut self, cx: &mut Context<Self>) {
         self.menu = None;
         self.menu_active = None;
+        self.overlay_focus_pending = true;
         cx.notify();
     }
 
@@ -232,7 +235,7 @@ impl InkwellShell {
         let nav = menu_navigable(&entries);
         match ks.key.as_str() {
             "escape" => self.close_menu(cx),
-            "enter" => {
+            "enter" | "return" | "\r" => {
                 let Some(idx) = self.menu_active.filter(|i| nav.contains(i)) else {
                     return;
                 };

@@ -101,18 +101,40 @@ impl InkwellShell {
     }
 
     pub(super) fn open_template_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.capture_overlay_focus(window, cx);
         self.template_picker_open = true;
         self.template_picker_active = 0;
         self.template_picker_query.clear();
         self.template_picker_target = None;
         self.menu = None;
-        window.focus(&self.template_picker_focus, cx);
+        self.template_picker_scroll.scroll_to_item(0);
+        let focus = self.template_picker_focus.clone();
+        self.focus_after_open(focus, window, cx);
         cx.notify();
     }
 
     pub(super) fn close_template_picker(&mut self, cx: &mut Context<Self>) {
         self.template_picker_open = false;
+        self.overlay_focus_pending = true;
         cx.notify();
+    }
+
+    /// The picker list interleaves category headers with entries, so map an
+    /// entry index to the direct child index used by the scroll handle.
+    pub(super) fn picker_row_index(&self, target: usize) -> usize {
+        let mut row = 0usize;
+        let mut last_group = String::new();
+        for (index, (group, _)) in self.picker_entries().iter().enumerate() {
+            if *group != last_group {
+                row += 1;
+                last_group = group.clone();
+            }
+            if index == target {
+                return row;
+            }
+            row += 1;
+        }
+        0
     }
 
     pub(super) fn picker_entries(&self) -> Vec<(String, templates::TemplateEntry)> {
@@ -465,7 +487,7 @@ impl InkwellShell {
         let ks = &event.keystroke;
         match ks.key.as_str() {
             "escape" => self.close_template_picker(cx),
-            "enter" => {
+            "enter" | "return" | "\r" => {
                 let create_new = ks.modifiers.platform || ks.modifiers.control;
                 let Some(entry) = entries
                     .get(self.template_picker_active.min(entries.len().saturating_sub(1)))
@@ -494,12 +516,15 @@ impl InkwellShell {
             "backspace" => {
                 self.template_picker_query.pop();
                 self.template_picker_active = 0;
+                self.template_picker_scroll.scroll_to_item(0);
                 cx.notify();
             }
             "arrow_down" | "down" => {
                 if !entries.is_empty() {
                     self.template_picker_active =
                         (self.template_picker_active + 1) % entries.len();
+                    self.template_picker_scroll
+                        .scroll_to_item(self.picker_row_index(self.template_picker_active));
                     cx.notify();
                 }
             }
@@ -507,6 +532,8 @@ impl InkwellShell {
                 if !entries.is_empty() {
                     self.template_picker_active =
                         (self.template_picker_active + entries.len() - 1) % entries.len();
+                    self.template_picker_scroll
+                        .scroll_to_item(self.picker_row_index(self.template_picker_active));
                     cx.notify();
                 }
             }
@@ -517,6 +544,7 @@ impl InkwellShell {
                 if let Some(text) = &ks.key_char {
                     self.template_picker_query.push_str(text);
                     self.template_picker_active = 0;
+                    self.template_picker_scroll.scroll_to_item(0);
                     cx.notify();
                 }
             }

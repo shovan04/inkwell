@@ -197,6 +197,10 @@ impl InkwellShell {
             let additive = modifiers.platform || modifiers.control;
             let range = modifiers.shift;
             this.select_note_click(&click_note_id, additive, range, window, cx);
+            // Keep the list pane as the keyboard owner after picking a note so
+            // list-scoped shortcuts (pin, duplicate, trash, delete) still run.
+            window.focus(&this.list_focus, cx);
+            cx.notify();
         }))
     }
 
@@ -235,7 +239,7 @@ impl InkwellShell {
                     .into_any_element(),
             );
         }
-        for entry in &filtered {
+        for (entry_index, entry) in filtered.iter().enumerate() {
             let key = entry.key.clone();
             let menu_key = key.clone();
             let is_custom = entry.kind == "custom";
@@ -244,12 +248,17 @@ impl InkwellShell {
                 && card_note_id.as_deref() == self.selected_note_id.as_deref();
             let name = entry.name.clone();
             let description = entry.description.clone();
-            let meta = format!(
-                "{} · {} · {}",
-                entry.category,
-                status_label(&entry.status),
-                entry.tags.join(", ")
-            );
+            let mut meta_parts = vec![entry.category.clone()];
+            let status = status_label(&entry.status);
+            if status != "No status" {
+                meta_parts.push(status.to_string());
+            }
+            if entry.tags.is_empty() {
+                meta_parts.push("No tags".to_string());
+            } else {
+                meta_parts.push(entry.tags.join(", "));
+            }
+            let meta = meta_parts.join(" · ");
             rows.push(
                 div()
                     .id(SharedString::from(format!("template-card-{}", entry.key)))
@@ -268,6 +277,7 @@ impl InkwellShell {
                     .hover(|s| s.bg(theme.hover()))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, window, cx| {
+                        this.note_list_scroll.scroll_to_item(entry_index);
                         if is_custom {
                             if let Some(note_id) = card_note_id.clone() {
                                 this.selected_ids = vec![note_id.clone()];
@@ -290,10 +300,40 @@ impl InkwellShell {
                     )
                     .child(
                         div()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text())
-                            .child(name),
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .text_ellipsis()
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text())
+                                    .child(name),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .px(px(6.))
+                                    .py(px(1.))
+                                    .rounded(px(4.))
+                                    .bg(if is_custom {
+                                        theme.accent_soft()
+                                    } else {
+                                        theme.hover()
+                                    })
+                                    .text_size(px(9.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(if is_custom {
+                                        theme.accent_text()
+                                    } else {
+                                        theme.text_3()
+                                    })
+                                    .child(if is_custom { "Custom" } else { "Built-in" }),
+                            ),
                     )
                     .child(
                         div()
@@ -317,12 +357,16 @@ impl InkwellShell {
         }
         div()
             .w(px(318.))
-            .h_full()
+            .max_h_full()
+            .min_h(px(0.))
             .flex_shrink_0()
             .bg(theme.list())
             .border_r_1()
             .border_color(theme.border_subtle())
+            .track_focus(&self.list_focus)
+            .flex()
             .flex_col()
+            .overflow_hidden()
             .child(
                 div()
                     .flex()
@@ -372,6 +416,7 @@ impl InkwellShell {
                     .flex_1()
                     .min_h(px(0.))
                     .overflow_y_scroll()
+                    .track_scroll(&self.note_list_scroll)
                     .px(px(8.))
                     .py(px(8.))
                     .flex()
@@ -380,17 +425,11 @@ impl InkwellShell {
                     .children(rows),
             )
             .child(
-                div()
-                    .flex_none()
-                    .h(px(30.))
-                    .flex()
-                    .items_center()
-                    .px(px(14.))
-                    .border_t_1()
-                    .border_color(theme.border_subtle())
-                    .text_size(px(11.))
-                    .text_color(theme.text_3())
-                    .child("Click a custom template to edit it · click a built-in to create a note"),
+                self.list_footer(
+                    &theme,
+                    "Click a custom template to edit it · click a built-in to create a note",
+                    None,
+                ),
             )
             .into_any_element()
     }
@@ -443,12 +482,16 @@ impl InkwellShell {
 
         let mut panel = div()
             .w(px(318.))
-            .h_full()
+            .max_h_full()
+            .min_h(px(0.))
             .flex_shrink_0()
             .bg(theme.list())
             .border_r_1()
             .border_color(theme.border_subtle())
+            .track_focus(&self.list_focus)
+            .flex()
             .flex_col()
+            .overflow_hidden()
             .min_w(px(0.))
             .child(
                 div()
@@ -531,21 +574,34 @@ impl InkwellShell {
                 div()
                     .flex_1()
                     .min_w(px(0.))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_size(px(12.5))
-                    .text_color(if has_query {
-                        theme.text()
-                    } else {
-                        theme.text_3()
+                    .flex()
+                    .items_center()
+                    .gap(px(1.))
+                    .when(search_focused && !has_query, |el| {
+                        el.child(div().w(px(1.5)).h(px(15.)).bg(theme.text()))
                     })
-                    .child(if has_query {
-                        self.search.clone()
-                    } else if in_trash {
-                        "Filter trash".to_string()
-                    } else {
-                        "Filter".to_string()
+                    .child(
+                        div()
+                            .min_w(px(0.))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(12.5))
+                            .text_color(if has_query {
+                                theme.text()
+                            } else {
+                                theme.text_3()
+                            })
+                            .child(if has_query {
+                                self.search.clone()
+                            } else if in_trash {
+                                "Filter trash".to_string()
+                            } else {
+                                "Filter".to_string()
+                            }),
+                    )
+                    .when(search_focused && has_query, |el| {
+                        el.child(div().w(px(1.5)).h(px(15.)).bg(theme.text()))
                     }),
             );
         if has_query {
@@ -837,6 +893,7 @@ impl InkwellShell {
                 .flex_1()
                 .min_h(px(0.))
                 .overflow_y_scroll()
+                .track_scroll(&self.note_list_scroll)
                 .px(px(8.))
                 .pb(px(8.))
                 .flex()
@@ -854,31 +911,29 @@ impl InkwellShell {
         if has_query && can_global && self.search_global {
             footer_text.push_str(" · all notebooks");
         }
-        panel = panel.child(
+        let footer_right = if in_trash {
             div()
-                .flex_none()
-                .h(px(30.))
                 .flex()
                 .items_center()
-                .justify_between()
-                .gap(px(8.))
-                .px(px(14.))
-                .border_t_1()
-                .border_color(theme.border_subtle())
-                .text_size(px(11.))
-                .text_color(theme.text_3())
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .child(footer_text)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .child(icon_color(LucideIcon::Star, 11., theme.text_3()))
-                        .child("pinned on top"),
-                ),
-        );
+                .gap(px(4.))
+                .child(icon_color(LucideIcon::Trash2, 11., theme.text_3()))
+                .child("read-only")
+        } else if has_query {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .child(icon_color(LucideIcon::Search, 11., theme.text_3()))
+                .child("filtered")
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .child(icon_color(LucideIcon::Star, 11., theme.text_3()))
+                .child("pinned on top")
+        };
+        panel = panel.child(self.list_footer(&theme, footer_text, Some(footer_right.into_any_element())));
 
         panel.into_any_element()
     }
@@ -921,6 +976,33 @@ impl InkwellShell {
             .on_click(cx.listener(move |this, _, window, cx| {
                 action(this, window, cx);
             }))
+    }
+
+    /// Shared bottom bar so All Notes, filtered views, Templates, and Trash
+    /// keep the same height, padding, baseline, and behavior.
+    pub(super) fn list_footer(
+        &self,
+        theme: &Theme,
+        left: impl Into<String>,
+        right: Option<AnyElement>,
+    ) -> Div {
+        div()
+            .flex_none()
+            .flex_shrink_0()
+            .h(px(32.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .px(px(14.))
+            .border_t_1()
+            .border_color(theme.border_subtle())
+            .text_size(px(11.))
+            .text_color(theme.text_3())
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .child(left.into())
+            .when_some(right, |el, right| el.child(right))
     }
 
     pub(super) fn render_list_empty(

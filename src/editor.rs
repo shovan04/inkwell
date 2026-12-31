@@ -323,12 +323,11 @@ impl TextEditor {
     pub fn new(config: EditorConfig, initial: impl Into<String>, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         let content = normalize_newlines(&initial.into());
-        let end = content.len();
         Self {
             focus_handle,
             config,
             content,
-            selected_range: end..end,
+            selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
             undo_stack: Vec::new(),
@@ -431,6 +430,20 @@ impl TextEditor {
         let col = 1 + self.content[line_start..cursor].chars().count();
         let selected = self.content[self.selected_range.clone()].chars().count();
         (line, col, selected)
+    }
+
+    /// Caret position in window coordinates plus the line height, using the
+    /// layout captured by the last paint. Used to keep the caret in view.
+    pub fn caret_geometry(&self) -> Option<(Point<Pixels>, Pixels)> {
+        let layout = self.last_layout.as_ref()?;
+        let point_in_text = layout.point_for_index(self.cursor_offset(), self.config.line_height);
+        Some((
+            point(
+                layout.bounds.left() + point_in_text.x,
+                layout.bounds.top() + point_in_text.y,
+            ),
+            self.config.line_height,
+        ))
     }
 
     // ---- editing primitives ----
@@ -1633,8 +1646,8 @@ impl Render for TextEditor {
             .key_context("Editor")
             .track_focus(&self.focus_handle)
             .cursor(CursorStyle::IBeam)
-            .overflow_hidden()
-            .size_full()
+            .w_full()
+            .min_h(gpui::relative(1.))
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::delete_word_backward))

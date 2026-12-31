@@ -183,6 +183,28 @@ impl InkwellShell {
                     }
                 }
             }
+            ShortcutId::DeletePermanently => {
+                // Permanent deletion is deliberately gated: it only applies to
+                // notes already in Trash and always opens the confirmation
+                // dialog instead of deleting immediately. It is ignored while a
+                // text field or overlay owns the keyboard.
+                if not_editable && self.dialog.is_none() && !self.any_overlay_open() {
+                    let ids: Vec<String> = self
+                        .selected_ids
+                        .iter()
+                        .filter(|id| {
+                            self.data
+                                .notes
+                                .iter()
+                                .any(|n| &n.id == *id && n.deletedAt.is_some())
+                        })
+                        .cloned()
+                        .collect();
+                    if !ids.is_empty() {
+                        self.open_dialog(DialogState::DeleteForever { ids }, window, cx);
+                    }
+                }
+            }
             ShortcutId::SelectAll => {
                 if not_editable {
                     self.select_all_visible(window, cx);

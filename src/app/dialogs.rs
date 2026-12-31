@@ -8,6 +8,7 @@ impl InkwellShell {
         cx: &mut Context<Self>,
     ) {
         self.link_picker_open = false;
+        self.capture_overlay_focus(window, cx);
         let (name, icon, color, target) = match &state {
             DialogState::NewNotebook { .. } => {
                 (String::new(), "notebook".to_string(), String::new(), String::new())
@@ -107,13 +108,15 @@ impl InkwellShell {
             &self.dialog,
             Some(DialogState::RenameNotebook { .. }) | Some(DialogState::RenameTag { .. })
         );
-        window.focus(&self.dialog_focus, cx);
+        let focus = self.dialog_focus.clone();
+        self.focus_after_open(focus, window, cx);
         cx.notify();
     }
 
     pub(super) fn close_dialog(&mut self, cx: &mut Context<Self>) {
         self.dialog = None;
         self.dialog_error = None;
+        self.overlay_focus_pending = true;
         cx.notify();
     }
 
@@ -142,7 +145,7 @@ impl InkwellShell {
             "escape" => {
                 self.close_dialog(cx);
             }
-            "enter" => {
+            "enter" | "return" | "\r" => {
                 if self.dialog_submit_enabled() {
                     self.submit_dialog(window, cx);
                 }
@@ -597,7 +600,6 @@ impl InkwellShell {
                 this.dialog_all_selected = false;
                 cx.notify();
             }))
-            .on_key_down(cx.listener(Self::dialog_key_down))
             .flex()
             .items_center()
             .gap(px(8.))
@@ -611,17 +613,31 @@ impl InkwellShell {
             } else {
                 theme.border_subtle()
             })
-            .child(if self.dialog_name.is_empty() {
+            .child(
                 div()
-                    .text_size(px(12.5))
-                    .text_color(theme.text_3())
-                    .child(placeholder.to_string())
-            } else {
-                div()
-                    .text_size(px(12.5))
-                    .text_color(theme.text())
-                    .child(self.dialog_name.clone())
-            })
+                    .flex()
+                    .items_center()
+                    .gap(px(1.))
+                    .when(self.dialog_name.is_empty() && focused, |el| {
+                        el.child(div().w(px(1.5)).h(px(16.)).bg(theme.text()))
+                    })
+                    .child(if self.dialog_name.is_empty() {
+                        div()
+                            .text_size(px(12.5))
+                            .text_color(theme.text_3())
+                            .child(placeholder.to_string())
+                            .into_any_element()
+                    } else {
+                        div()
+                            .text_size(px(12.5))
+                            .text_color(theme.text())
+                            .child(self.dialog_name.clone())
+                            .into_any_element()
+                    })
+                    .when(!self.dialog_name.is_empty() && focused, |el| {
+                        el.child(div().w(px(1.5)).h(px(16.)).bg(theme.text()))
+                    }),
+            )
             .into_any_element()
     }
 

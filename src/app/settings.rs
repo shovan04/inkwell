@@ -486,7 +486,7 @@ impl InkwellShell {
                     .into_any_element()
             }
             SettingsTab::Keymap => {
-                let rows: [(&str, &str, &str); 20] = [
+                let rows: [(&str, &str, &str); 21] = [
                     ("⌘N", "Ctrl N", "New note"),
                     ("⌘⇧N", "Ctrl Shift N", "New notebook"),
                     ("⌘K", "Ctrl K", "Command palette"),
@@ -503,6 +503,7 @@ impl InkwellShell {
                     ("⌘⇧P", "Ctrl Shift P", "Pin / unpin note"),
                     ("⌘D", "Ctrl D", "Duplicate note"),
                     ("⌘⌫", "Ctrl Backspace", "Move to Trash"),
+                    ("⌥⌘⌫", "Ctrl Alt Backspace", "Delete permanently (Trash only)"),
                     ("⌘A", "Ctrl A", "Select all notes"),
                     ("⌘← / ⌘→", "Alt + ← / →", "Back / forward"),
                     ("⌘B / ⌘I / ⌘⇧X", "Ctrl B / I / Shift X", "Bold / italic / strikethrough"),
@@ -732,7 +733,24 @@ impl InkwellShell {
                     .bg(if active { theme.active_neutral() } else { rgba(0x00000000) })
                     .cursor_pointer()
                     .hover(|s| s.bg(theme.hover()))
-                    .child(tab.label())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .w(px(2.))
+                                    .h(px(14.))
+                                    .rounded(px(1.))
+                                    .bg(if active {
+                                        theme.accent()
+                                    } else {
+                                        rgba(0x00000000)
+                                    }),
+                            )
+                            .child(tab.label()),
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_settings_tab(tab, cx);
                     }))
@@ -759,6 +777,7 @@ impl InkwellShell {
                     .w(px(760.))
                     .max_w_full()
                     .h(px(560.))
+                    .max_h_full()
                     .flex()
                     .flex_col()
                     .bg(theme.elevated())
@@ -769,8 +788,11 @@ impl InkwellShell {
                     .overflow_hidden()
                     .track_focus(&self.settings_focus)
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                        if event.keystroke.key == "escape" {
-                            this.close_settings(cx);
+                        match event.keystroke.key.as_str() {
+                            "escape" => this.close_settings(cx),
+                            "up" | "left" => this.cycle_settings_tab(-1, cx),
+                            "down" | "right" => this.cycle_settings_tab(1, cx),
+                            _ => {}
                         }
                     }))
                     .child(
@@ -807,45 +829,75 @@ impl InkwellShell {
                     )
                     .child(
                         div()
-                            .id("settings-tabs")
-                            .flex_none()
                             .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .w(px(190.))
-                            .px(px(10.))
-                            .py(px(12.))
-                            .overflow_y_scroll()
-                            .children(tab_buttons),
-                    )
-                    .child(
-                        div()
-                            .id("settings-content")
                             .flex_1()
-                            .min_w(px(0.))
-                            .overflow_y_scroll()
-                            .px(px(20.))
-                            .py(px(12.))
-                            .child(content),
+                            .min_h(px(0.))
+                            .child(
+                                div()
+                                    .id("settings-tabs")
+                                    .flex_none()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .w(px(190.))
+                                    .h_full()
+                                    .px(px(10.))
+                                    .py(px(12.))
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.settings_scroll)
+                                    .children(tab_buttons),
+                            )
+                            .child(
+                                div()
+                                    .id("settings-content")
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .h_full()
+                                    .overflow_y_scroll()
+                                    .px(px(24.))
+                                    .py(px(16.))
+                                    .child(content),
+                            ),
                     ),
             )
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.link_picker_open = false;
+        self.capture_overlay_focus(window, cx);
         self.settings_open = true;
-        window.focus(&self.settings_focus, cx);
+        self.settings_scroll.scroll_to_item(0);
+        let focus = self.settings_focus.clone();
+        self.focus_after_open(focus, window, cx);
         cx.notify();
     }
 
     pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.settings_open = false;
+        self.overlay_focus_pending = true;
         cx.notify();
     }
 
     pub(super) fn set_settings_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
         self.settings_tab = tab;
         cx.notify();
+    }
+
+    pub(super) fn cycle_settings_tab(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let tabs = [
+            SettingsTab::General,
+            SettingsTab::Appearance,
+            SettingsTab::Editing,
+            SettingsTab::Keymap,
+            SettingsTab::Data,
+            SettingsTab::About,
+        ];
+        let index = tabs
+            .iter()
+            .position(|tab| *tab == self.settings_tab)
+            .unwrap_or(0) as i32;
+        let next = (index + delta).rem_euclid(tabs.len() as i32) as usize;
+        self.set_settings_tab(tabs[next], cx);
     }
 
     pub(super) fn apply_theme(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {

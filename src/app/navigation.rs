@@ -138,7 +138,7 @@ impl InkwellShell {
                     window.focus(&focus, cx);
                 }
             }
-            "enter" | "down" => {
+            "enter" | "return" | "\r" | "down" => {
                 if let Some(id) = self.visible_notes().first().map(|n| n.id.clone()) {
                     self.select_note(Some(id), window, cx);
                 }
@@ -179,10 +179,13 @@ impl InkwellShell {
         if self.palette_open {
             self.close_palette(window, cx);
         } else {
+            self.capture_overlay_focus(window, cx);
             self.palette_open = true;
             self.palette_query.clear();
             self.palette_selected = 0;
-                window.focus(&self.palette_focus, cx);
+            self.palette_scroll.scroll_to_item(0);
+            let focus = self.palette_focus.clone();
+            self.focus_after_open(focus, window, cx);
             cx.notify();
         }
     }
@@ -208,8 +211,9 @@ impl InkwellShell {
         self.palette_open = false;
         self.palette_query.clear();
         self.palette_selected = 0;
-        window.focus(&self.root_focus, cx);
+        self.overlay_focus_pending = true;
         cx.notify();
+        let _ = window;
     }
 
     pub(super) fn activate_item(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -268,21 +272,16 @@ impl InkwellShell {
         let ks = &event.keystroke;
         match ks.key.as_str() {
             "escape" => {
-                if self.palette_query.is_empty() {
-                    self.close_palette(window, cx);
-                } else {
-                    self.palette_query.clear();
-                    self.palette_selected = 0;
-                    cx.notify();
-                }
+                self.close_palette(window, cx);
             }
-            "enter" => {
+            "enter" | "return" | "\r" => {
                 self.activate_item(self.palette_selected, window, cx);
             }
             "up" => {
                 if self.palette_selected > 0 {
                     self.palette_selected -= 1;
                 }
+                self.palette_scroll.scroll_to_item(self.palette_selected);
                 cx.notify();
             }
             "down" => {
@@ -290,11 +289,13 @@ impl InkwellShell {
                 if self.palette_selected + 1 < n {
                     self.palette_selected += 1;
                 }
+                self.palette_scroll.scroll_to_item(self.palette_selected);
                 cx.notify();
             }
             "backspace" => {
                 self.palette_query.pop();
                 self.palette_selected = 0;
+                self.palette_scroll.scroll_to_item(0);
                 cx.notify();
             }
             _ => {
@@ -304,6 +305,7 @@ impl InkwellShell {
                 if let Some(text) = &ks.key_char {
                     self.palette_query.push_str(text);
                     self.palette_selected = 0;
+                    self.palette_scroll.scroll_to_item(0);
                     cx.notify();
                 }
             }

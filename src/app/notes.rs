@@ -32,6 +32,12 @@ impl InkwellShell {
 
     pub(super) fn on_body_changed(&mut self, editor: Entity<TextEditor>, cx: &mut Context<Self>) {
         let content = editor.read(cx).content().to_string();
+        let (line, col, selected) = editor.read(cx).cursor_info();
+        let caret_key = (line, col, selected, content.len());
+        if caret_key != self.last_caret_key {
+            self.last_caret_key = caret_key;
+            self.caret_scroll_pending = true;
+        }
         let mut changed = false;
         if let Some(note) = self.selected_note_mut()
             && note.deletedAt.is_none()
