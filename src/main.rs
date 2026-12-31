@@ -978,6 +978,106 @@ struct InkwellShell {
     _subscriptions: Vec<Subscription>,
 }
 
+fn parse_import_frontmatter(
+    text: &str,
+) -> (Option<String>, Vec<String>, Option<String>, Option<String>, String) {
+    let normalized = text.replace("\r\n", "\n");
+    let Some(rest) = normalized.strip_prefix("---\n") else {
+        return (None, Vec::new(), None, None, normalized);
+    };
+    let mut offset = 0usize;
+    let mut end = None;
+    for line in rest.split_inclusive('\n') {
+        let trimmed = line.trim_end_matches('\n');
+        if trimmed == "---" || trimmed == "..." {
+            end = Some(offset);
+            break;
+        }
+        offset += line.len();
+    }
+    let Some(end) = end else {
+        return (None, Vec::new(), None, None, normalized);
+    };
+    let fm = &rest[..end];
+    let after = rest.get(end + 4..).unwrap_or("");
+    let body = after.strip_prefix('\n').unwrap_or(after).to_string();
+    let mut title = None;
+    let mut tags: Vec<String> = Vec::new();
+    let mut status = None;
+    let mut notebook = None;
+    let mut in_tags = false;
+    for line in fm.lines() {
+        let trimmed = line.trim();
+        if in_tags {
+            if let Some(item) = trimmed.strip_prefix('-') {
+                let item = item
+                    .trim()
+                    .trim_matches('"')
+                    .trim_matches('\'')
+                    .trim();
+                if !item.is_empty() {
+                    tags.push(item.to_string());
+                }
+                continue;
+            }
+            in_tags = false;
+        }
+        if let Some(value) = trimmed.strip_prefix("tags:") {
+            let value = value.trim();
+            in_tags = true;
+            let inner = value
+                .strip_prefix('[')
+                .and_then(|v| v.strip_suffix(']'))
+                .unwrap_or(value);
+            for item in inner.split(',') {
+                let item = item
+                    .trim()
+                    .trim_matches('"')
+                    .trim_matches('\'')
+                    .trim();
+                if !item.is_empty() {
+                    tags.push(item.to_string());
+                }
+            }
+            continue;
+        }
+        if let Some(value) = trimmed.strip_prefix("status:") {
+            status = Some(value.trim().to_string());
+            continue;
+        }
+        if let Some(value) = trimmed.strip_prefix("notebook:") {
+            notebook = Some(value.trim().trim_matches('"').trim_matches('\'').to_string());
+            continue;
+        }
+        if let Some(value) = trimmed.strip_prefix("title:") {
+            title = Some(value.trim().trim_matches('"').trim_matches('\'').to_string());
+        }
+    }
+    (title, tags, status, notebook, body)
+}
+
+fn collect_markdown_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_markdown_files(&path, out);
+        } else if path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| {
+                ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown")
+            })
+            .unwrap_or(false)
+        {
+            out.push(path);
+        }
+    }
+}
+
+
 impl InkwellShell {
     fn new(data: PersistedData, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let root_focus = cx.focus_handle();
@@ -9856,26 +9956,7 @@ impl InkwellShell {
         )
     }
 
-fn collect_markdown_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            Self::collect_markdown_files(&path, out);
-        } else if path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .map(|ext| {
-                ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown")
-            })
-            .unwrap_or(false)
-        {
-            out.push(path);
-        }
-    }
-}
+
 
     fn import_markdown_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(paths) = rfd::FileDialog::new()
@@ -9895,7 +9976,7 @@ fn collect_markdown_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBu
             return;
         };
         let mut paths = Vec::new();
-        Self::collect_markdown_files(&folder, &mut paths);
+        collect_markdown_files(&folder, &mut paths);
         if paths.is_empty() {
             self.push_toast(
                 "No Markdown files found in that folder".to_string(),
@@ -9907,52 +9988,62 @@ fn collect_markdown_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBu
         self.import_markdown_paths(paths, window, cx);
     }
 
+    fn notebook_id_by_path(&self, path: &str) -> Option<String> {
+        let normalized = path.trim();
+        self.data
+            .notebooks
+            .iter()
+            .find(|b| notebook_path(&self.data, &b.id) == normalized)
+            .map(|b| b.id.clone())
+            .or_else(|| {
+                let lower = normalized.to_lowercase();
+                self.data
+                    .notebooks
+                    .iter()
+                    .find(|b| notebook_path(&self.data, &b.id).to_lowercase() == lower)
+                    .map(|b| b.id.clone())
+            })
+    }
+
     fn import_markdown_paths(
         &mut self,
         paths: Vec<std::path::PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let candidate = self.data.settings.lastBookId.clone();
-        let book_id = if self
-            .data
-            .notebooks
-            .iter()
-            .any(|b| b.id.as_str() == candidate.as_str())
-        {
-            candidate
-        } else {
-            self.data
-                .notebooks
-                .first()
-                .map(|b| b.id.clone())
-                .unwrap_or_default()
-        };
-        let mut created = 0usize;
+        let default_book = self.default_book_id();
+        let mut created: Vec<(String, String)> = Vec::new();
         for path in paths {
             let Ok(text) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            let (fm_title, body) = split_frontmatter(&text);
+            let (fm_title, tag_names, fm_status, fm_notebook, body) =
+                parse_import_frontmatter(&text);
             let fallback = std::path::Path::new(&path)
                 .file_stem()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_else(|| "Untitled".to_string());
             let title = fm_title.or_else(|| first_h1(&body)).unwrap_or(fallback);
-            let ts = now_ms();
-            let mut id = format!("note-{ts:x}");
-            let mut n = 1;
-            while self.data.notes.iter().any(|x| x.id == id) {
-                id = format!("note-{ts:x}-{n}");
-                n += 1;
+            let book_id = fm_notebook
+                .as_deref()
+                .and_then(|p| self.notebook_id_by_path(p))
+                .unwrap_or_else(|| default_book.clone());
+            let mut tag_ids = Vec::new();
+            for name in &tag_names {
+                tag_ids.push(self.ensure_tag(name));
             }
+            let status = fm_status
+                .filter(|status| STATUS_ORDER.contains(&status.as_str()))
+                .unwrap_or_else(|| self.data.settings.defaultStatus.clone());
+            let ts = now_ms();
+            let id = self.new_note_id();
             self.data.notes.push(Note {
-                id,
+                id: id.clone(),
                 title: title.trim().to_string(),
                 body,
                 bookId: book_id.clone(),
-                tags: Vec::new(),
-                status: self.data.settings.defaultStatus.clone(),
+                tags: tag_ids,
+                status,
                 pinned: false,
                 createdAt: ts,
                 updatedAt: ts,
@@ -9960,34 +10051,26 @@ fn collect_markdown_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBu
                 isTemplate: false,
                 trashedFromBookId: None,
             });
-            created += 1;
+            created.push((id, book_id));
         }
-        if created > 0 {
-            self.data.settings.lastBookId = book_id.clone();
-            self.view = View::Notebook(book_id.clone());
-            self.search.clear();
-            self.search_global = true;
-            if let Some(first) = self
-                .data
-                .notes
-                .iter()
-                .rev()
-                .find(|n| n.bookId == book_id && n.deletedAt.is_none())
-                .map(|n| n.id.clone())
-            {
-                self.select_note(Some(first), window, cx);
-            }
-            self.persist();
-            self.push_toast(
-                if created == 1 {
-                    "Imported 1 note".to_string()
-                } else {
-                    format!("Imported {created} notes")
-                },
-                ToastKind::Success,
-                cx,
-            );
-        }
+        let Some((first_id, first_book)) = created.first().cloned() else {
+            return;
+        };
+        self.data.settings.lastBookId = first_book.clone();
+        self.view = View::Notebook(first_book);
+        self.search.clear();
+        self.search_global = true;
+        self.select_note(Some(first_id), window, cx);
+        self.persist();
+        self.push_toast(
+            if created.len() == 1 {
+                "Imported 1 note".to_string()
+            } else {
+                format!("Imported {} notes", created.len())
+            },
+            ToastKind::Success,
+            cx,
+        );
     }
 
     fn setting_row(&self, theme: &Theme, label: &str, control: impl IntoElement) -> Div {
@@ -11296,4 +11379,53 @@ fn run() {
 
 fn main() {
     run();
+}
+
+#[cfg(test)]
+mod import_frontmatter_tests {
+    use super::parse_import_frontmatter;
+
+    #[test]
+    fn parses_frontmatter_title_tags_status_and_notebook() {
+        let text = "---
+title: Imported
+tags: [rust, notes]
+status: active
+notebook: Inbox
+---
+# Body
+
+Text.
+";
+        let (title, tags, status, notebook, body) = parse_import_frontmatter(text);
+        assert_eq!(title.as_deref(), Some("Imported"));
+        assert_eq!(tags, vec!["rust", "notes"]);
+        assert_eq!(status.as_deref(), Some("active"));
+        assert_eq!(notebook.as_deref(), Some("Inbox"));
+        assert!(body.starts_with("# Body"));
+    }
+
+    #[test]
+    fn parses_block_list_tags_and_no_frontmatter() {
+        let text = "Some text
+";
+        let (title, tags, status, notebook, body) = parse_import_frontmatter(text);
+        assert_eq!(title, None);
+        assert!(tags.is_empty());
+        assert_eq!(status, None);
+        assert_eq!(notebook, None);
+        assert_eq!(body, text);
+
+        let with_block = "---
+tags:
+  - one
+  - two
+---
+Body
+";
+        let (_, tags, _, _, body) = parse_import_frontmatter(with_block);
+        assert_eq!(tags, vec!["one", "two"]);
+        assert_eq!(body, "Body
+");
+    }
 }
