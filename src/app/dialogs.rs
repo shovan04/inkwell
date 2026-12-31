@@ -790,6 +790,7 @@ impl InkwellShell {
                             .child(if selected {
                                 lucide(LucideIcon::Check)
                                     .size(px(10.))
+                                    .text_color(theme.text_2())
                                     .into_any_element()
                             } else {
                                 div().into_any_element()

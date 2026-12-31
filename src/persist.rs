@@ -8,11 +8,28 @@ use std::path::PathBuf;
 
 use crate::data::{self, PersistedData};
 
-/// The data file path: `$INKWELL_USER_DATA` if set, otherwise `data.json`.
+/// The data file path: `$INKWELL_USER_DATA` if set, otherwise a stable
+/// location under the user's home (`~/Library/Application Support/Inkwell/data.json`).
 pub fn data_path() -> PathBuf {
-    env::var_os("INKWELL_USER_DATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("data.json"))
+    if let Some(path) = env::var_os("INKWELL_USER_DATA") {
+        return PathBuf::from(path);
+    }
+    default_data_path()
+}
+
+/// Default data path used when `INKWELL_USER_DATA` is not set.
+fn default_data_path() -> PathBuf {
+    if let Some(home) = env::var_os("HOME") {
+        return PathBuf::from(home).join("Library/Application Support/Inkwell/data.json");
+    }
+    PathBuf::from("data.json")
+}
+
+/// Ensure the parent directory of `path` exists (best effort).
+fn ensure_parent_dir(path: &PathBuf) {
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
 }
 
 /// Backup path (next to the data file).
@@ -52,9 +69,11 @@ pub fn save(data: &PersistedData) {
     // Keep a backup of the current data on the first save only.
     if !backup.exists() {
         if let Ok(text) = serde_json::to_string_pretty(data) {
+            ensure_parent_dir(&backup);
             let _ = fs::write(&backup, text);
         }
     }
+    ensure_parent_dir(&path);
     let text = match serde_json::to_string_pretty(data) {
         Ok(t) => t,
         Err(e) => {

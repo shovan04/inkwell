@@ -439,7 +439,7 @@ impl InkwellShell {
                     ))
                     .child(self.setting_row(
                         theme,
-                        "Editor mode",
+                        "Default view",
                         self.setting_button(
                             theme,
                             mode_label,
@@ -758,6 +758,7 @@ impl InkwellShell {
             );
         }
         let content = self.render_settings_content(self.settings_tab, &theme, window, cx);
+        let page_title = self.settings_tab.label();
         div()
             .absolute()
             .top(px(0.))
@@ -810,7 +811,7 @@ impl InkwellShell {
                                     .text_size(px(16.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text())
-                                    .child("Settings"),
+                                    .child(page_title),
                             )
                             .child(
                                 div()

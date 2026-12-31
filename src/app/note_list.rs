@@ -379,7 +379,7 @@ impl InkwellShell {
                             .text_size(px(14.))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text())
-                            .child("Templates"),
+                            .child("Note Templates"),
                     )
                     .child(
                         div()

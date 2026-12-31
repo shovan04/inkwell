@@ -428,7 +428,7 @@ impl SettingsTab {
             SettingsTab::Appearance => "Appearance",
             SettingsTab::Editing => "Editing",
             SettingsTab::Keymap => "Keymap",
-            SettingsTab::Data => "Data",
+            SettingsTab::Data => "Data & Backup",
             SettingsTab::About => "About",
         }
     }
@@ -1691,14 +1691,17 @@ fn bind_shortcuts(cx: &mut App) {
     // Note list / browsing (only when not editing).
     bind_mod!(cx, ShortcutId::Pin, "p", shift);
     bind_mod!(cx, ShortcutId::Duplicate, "d");
-    bind_mod!(cx, ShortcutId::Trash, "backspace");
-    // macOS reports the Delete key as `backspace`; Option+Command+Delete is
-    // `cmd-alt-backspace`. Forward-delete keyboards report `delete`.
-    bind_mod!(cx, ShortcutId::DeletePermanently, "backspace", alt);
+    // The macOS keymap (see Settings > Keymap) documents:
+    //   ⌘⌫  -> Move to Trash
+    //   ⌥⌘⌫ -> Delete permanently (Trash only)
+    // macOS reports the Delete/Backspace key as `backspace`, so those
+    // combinations are spelled `cmd-backspace` and `cmd-alt-backspace`.
     if cfg!(target_os = "macos") {
-        bind_run(cx, ShortcutId::DeletePermanently, "cmd-alt-delete");
+        bind_run(cx, ShortcutId::Trash, "cmd-backspace");
+        bind_run(cx, ShortcutId::DeletePermanently, "cmd-alt-backspace");
     } else {
-        bind_run(cx, ShortcutId::DeletePermanently, "ctrl-alt-delete");
+        bind_run(cx, ShortcutId::Trash, "ctrl-backspace");
+        bind_run(cx, ShortcutId::DeletePermanently, "ctrl-alt-backspace");
     }
     bind_mod!(cx, ShortcutId::SelectAll, "a");
     if cfg!(target_os = "macos") {

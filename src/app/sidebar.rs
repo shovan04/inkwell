@@ -121,7 +121,8 @@ impl InkwellShell {
                         } else {
                             LucideIcon::ChevronDown
                         })
-                        .size(px(13.)),
+                        .size(px(13.))
+                        .text_color(theme.text_3()),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let next = !this
@@ -578,11 +579,12 @@ impl InkwellShell {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(2.))
+                            .gap(px(4.))
                             .child(
                                 div()
                                     .id("sidebar-settings")
-                                    .size(px(28.))
+                                    .h(px(28.))
+                                    .px(px(8.))
                                     .rounded(px(6.))
                                     .flex()
                                     .items_center()
@@ -598,7 +600,8 @@ impl InkwellShell {
                             .child(
                                 div()
                                     .id("sidebar-hide")
-                                    .size(px(28.))
+                                    .h(px(28.))
+                                    .px(px(8.))
                                     .rounded(px(6.))
                                     .flex()
                                     .items_center()

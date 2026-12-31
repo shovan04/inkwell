@@ -93,81 +93,99 @@ impl InkwellShell {
                     })),
             );
         }
-        deferred(
-            anchored()
-                .position(point(px(350.), px(120.)))
-                .child(
-                    div()
-                        .id("telescope")
-                        .track_focus(&self.palette_focus)
-                        .on_key_down(cx.listener(Self::palette_key_down))
-                        .on_mouse_down_out(cx.listener(|this, _, window, cx| {
-                            this.close_palette(window, cx);
-                        }))
-                        .occlude()
-                        .w(px(660.))
-                        .flex()
-                        .flex_col()
-                        .rounded(px(15.))
-                        .bg(theme.elevated())
-                        .border_1()
-                        .border_color(theme.border())
-                        .shadow_lg()
-                        .overflow_hidden()
-                        .child(
+        // Search row: fixed above the scrollable results.
+        let search_row = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_4()
+            .py_3()
+            .child(
+                lucide(LucideIcon::Search)
+                    .size(px(16.))
+                    .text_color(theme.text_2()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(1.))
+                    .when(query_display == "Search commands, notebooks, tags, notes…", |el| {
+                        el.child(
                             div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .px_4()
-                                .py_3()
-                                .child(
-                                    lucide(LucideIcon::Search)
-                                        .size(px(16.))
-                                        .text_color(theme.text_2()),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(1.))
-                                        .when(query_display == "Search commands, notebooks, tags, notes…", |el| {
-                                            el.child(
-                                                div()
-                                                    .w(px(1.5))
-                                                    .h(px(17.))
-                                                    .bg(theme.text()),
-                                            )
-                                        })
-                                        .child(
-                                            div()
-                                                .text_size(px(15.))
-                                                .text_color(if self.palette_query.is_empty() {
-                                                    theme.text_3()
-                                                } else {
-                                                    theme.text()
-                                                })
-                                                .child(query_display),
-                                        )
-                                        .when(!self.palette_query.is_empty(), |el| {
-                                            el.child(
-                                                div()
-                                                    .w(px(1.5))
-                                                    .h(px(17.))
-                                                    .bg(theme.text()),
-                                            )
-                                        }),
-                                ),
+                                .w(px(1.5))
+                                .h(px(17.))
+                                .bg(theme.text()),
                         )
-                        .child(
+                    })
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .text_color(if self.palette_query.is_empty() {
+                                theme.text_3()
+                            } else {
+                                theme.text()
+                            })
+                            .child(query_display),
+                    )
+                    .when(!self.palette_query.is_empty(), |el| {
+                        el.child(
                             div()
-                                .border_t_1()
-                                .border_color(theme.border_subtle())
-                                .child(list),
-                        ),
-                ),
-        )
-        .with_priority(1)
+                                .w(px(1.5))
+                                .h(px(17.))
+                                .bg(theme.text()),
+                        )
+                    }),
+            );
+        // Keyboard hints footer.
+        let hints = div()
+            .flex_none()
+            .px(px(10.))
+            .py(px(6.))
+            .text_size(px(11.))
+            .text_color(theme.text_3())
+            .child("↑↓ navigate · Enter select · Esc close · type to filter");
+        div()
+            .absolute()
+            .top(px(0.))
+            .left(px(0.))
+            .w_full()
+            .h_full()
+            .bg(rgba(0x00000080))
+            .occlude()
+            .child(
+                div()
+                    .flex()
+                    .justify_center()
+                    .pt(px(72.))
+                    .child(
+                        div()
+                            .id("telescope")
+                            .track_focus(&self.palette_focus)
+                            .on_key_down(cx.listener(Self::palette_key_down))
+                            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                                this.close_palette(window, cx);
+                            }))
+                            .w(px(600.))
+                            .max_w_full()
+                            .flex()
+                            .flex_col()
+                            .rounded(px(15.))
+                            .bg(theme.elevated())
+                            .border_1()
+                            .border_color(theme.border())
+                            .shadow_lg()
+                            .overflow_hidden()
+                            .child(search_row)
+                            .child(
+                                div()
+                                    .border_t_1()
+                                    .border_color(theme.border_subtle())
+                                    .child(list),
+                            )
+                            .child(hints),
+                    ),
+            )
     }
 
     pub(super) fn render_menu(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -337,6 +355,7 @@ impl InkwellShell {
                             .child(if checked {
                                 lucide(LucideIcon::Check)
                                     .size(px(14.))
+                                    .text_color(theme.text_2())
                                     .into_any_element()
                             } else {
                                 div().into_any_element()
