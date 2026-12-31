@@ -1094,18 +1094,12 @@ impl InkwellShell {
 
     fn selected_note(&self) -> Option<&Note> {
         let id = self.selected_note_id.as_ref()?;
-        self.data
-            .notes
-            .iter()
-            .find(|n| n.id == *id && !n.isTemplate)
+        self.data.notes.iter().find(|n| n.id == *id)
     }
 
     fn selected_note_mut(&mut self) -> Option<&mut Note> {
         let id = self.selected_note_id.clone()?;
-        self.data
-            .notes
-            .iter_mut()
-            .find(|n| n.id == id && !n.isTemplate)
+        self.data.notes.iter_mut().find(|n| n.id == id)
     }
 
     // ---- editor sync ----
@@ -1247,12 +1241,12 @@ impl InkwellShell {
             .as_ref()
             .and_then(|nid| self.data.notes.iter().find(|n| &n.id == nid))
         {
-            Some(note) if !note.isTemplate => (
+            Some(note) => (
                 note.title.clone(),
                 note.body.clone(),
                 note.deletedAt.is_some(),
             ),
-            _ => (String::new(), String::new(), true),
+            None => (String::new(), String::new(), true),
         };
         if let Some(nid) = &id
             && self
@@ -3026,6 +3020,10 @@ impl InkwellShell {
         for entry in &filtered {
             let key = entry.key.clone();
             let menu_key = key.clone();
+            let is_custom = entry.kind == "custom";
+            let card_note_id = entry.note_id.clone();
+            let card_selected = self.view == View::Templates
+                && card_note_id.as_deref() == self.selected_note_id.as_deref();
             let name = entry.name.clone();
             let description = entry.description.clone();
             let meta = format!(
@@ -3044,9 +3042,24 @@ impl InkwellShell {
                     .px(px(10.))
                     .py(px(10.))
                     .rounded(px(8.))
+                    .bg(if card_selected {
+                        theme.accent_soft()
+                    } else {
+                        rgba(0x00000000)
+                    })
                     .hover(|s| s.bg(theme.hover()))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, window, cx| {
+                        if is_custom {
+                            if let Some(note_id) = card_note_id.clone() {
+                                this.selected_ids = vec![note_id.clone()];
+                                this.selected_note_id = Some(note_id.clone());
+                                this.view = View::Templates;
+                                this.load_note(Some(note_id), window, cx);
+                                cx.notify();
+                                return;
+                            }
+                        }
                         this.create_note_from_template_key(&key, window, cx);
                     }))
                     .on_mouse_down(
@@ -3108,9 +3121,30 @@ impl InkwellShell {
                     )
                     .child(
                         div()
-                            .text_size(px(11.))
-                            .text_color(theme.text_3())
-                            .child(format!("{} templates", filtered.len())),
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(theme.text_3())
+                                    .child(format!("{} templates", filtered.len())),
+                            )
+                            .child(
+                                div()
+                                    .id("templates-new-template")
+                                    .size(px(22.))
+                                    .rounded(px(6.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(theme.text_3())
+                                    .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+                                    .child(lucide(LucideIcon::Plus).size(px(13.)))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.create_empty_template(window, cx);
+                                    })),
+                            ),
                     ),
             )
             .child(
@@ -3137,7 +3171,7 @@ impl InkwellShell {
                     .border_color(theme.border_subtle())
                     .text_size(px(11.))
                     .text_color(theme.text_3())
-                    .child("Click a template to create a note from it"),
+                    .child("Click a custom template to edit it · click a built-in to create a note"),
             )
             .into_any_element()
     }
@@ -5182,7 +5216,35 @@ impl InkwellShell {
             }
             status = status.child(cursor);
         }
+        let back_button = div()
+            .id(SharedString::from("editor-history-back"))
+            .size(px(22.))
+            .rounded(px(5.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(theme.text_3())
+            .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+            .child(lucide(LucideIcon::ChevronLeft).size(px(14.)))
+            .on_click(cx.listener(|this, _event, window, cx| {
+                this.navigate_history(false, window, cx);
+            }));
+        let forward_button = div()
+            .id(SharedString::from("editor-history-forward"))
+            .size(px(22.))
+            .rounded(px(5.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(theme.text_3())
+            .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+            .child(lucide(LucideIcon::ChevronRight).size(px(14.)))
+            .on_click(cx.listener(|this, _event, window, cx| {
+                this.navigate_history(true, window, cx);
+            }));
         status = status
+            .child(back_button)
+            .child(forward_button)
             .child(div().flex_1())
             .child(format!("{words} {}", if words == 1 { "word" } else { "words" }))
             .child(format!("{chars} chars"));
@@ -7638,7 +7700,13 @@ impl InkwellShell {
             MenuAction::NewTag => self.open_dialog(DialogState::NewTag, window, cx),
             MenuAction::TemplatePicker(note_id) => {
                 self.open_template_picker(window, cx);
-                self.template_picker_target = Some(note_id);
+                let target_is_note = self
+                    .note_by_id(&note_id)
+                    .map(|note| note.deletedAt.is_none() && !note.isTemplate)
+                    .unwrap_or(false);
+                if target_is_note {
+                    self.template_picker_target = Some(note_id);
+                }
             }
             MenuAction::CreateFromTemplate(key) => {
                 self.create_note_from_template_key(&key, window, cx);
@@ -8520,6 +8588,33 @@ impl InkwellShell {
         }
     }
 
+    fn create_empty_template(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ts = now_ms();
+        let id = self.new_note_id();
+        let note = Note {
+            id: id.clone(),
+            title: "Untitled template".to_string(),
+            body: String::new(),
+            bookId: self.default_book_id(),
+            tags: Vec::new(),
+            status: "none".to_string(),
+            pinned: false,
+            createdAt: ts,
+            updatedAt: ts,
+            deletedAt: None,
+            isTemplate: true,
+            trashedFromBookId: None,
+        };
+        self.data.notes.push(note);
+        self.view = View::Templates;
+        self.selected_ids = vec![id.clone()];
+        self.selected_note_id = Some(id.clone());
+        self.load_note(Some(id), window, cx);
+        self.persist();
+        self.push_toast("Custom template created", ToastKind::Success, cx);
+        cx.notify();
+    }
+
     fn fork_template(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(entry) = self
             .template_entries()
@@ -8781,7 +8876,12 @@ impl InkwellShell {
                 };
                 self.close_template_picker(cx);
                 match target {
-                    Some(note_id) if self.note_by_id(&note_id).is_some() => {
+                    Some(note_id)
+                        if self
+                            .note_by_id(&note_id)
+                            .map(|note| note.deletedAt.is_none() && !note.isTemplate)
+                            .unwrap_or(false) =>
+                    {
                         self.apply_template_to_note(&note_id, &key, window, cx);
                     }
                     _ => self.create_note_from_template_key(&key, window, cx),
@@ -9418,19 +9518,29 @@ impl InkwellShell {
                 if not_editable {
                     if let Some(note) = self.selected_note().cloned()
                         && note.deletedAt.is_none()
+                        && !note.isTemplate
                     {
                         self.toggle_pin(cx);
                     }
                 }
             }
             ShortcutId::Duplicate => {
-                if not_editable && self.selected_note().is_some() {
-                    self.duplicate_note(window, cx);
+                if not_editable {
+                    if let Some(note) = self.selected_note()
+                        && !note.isTemplate
+                    {
+                        self.duplicate_note(window, cx);
+                    }
                 }
             }
             ShortcutId::Trash => {
                 if not_editable {
-                    self.trash_selected(window, cx);
+                    if let Some(note) = self.selected_note()
+                        && note.deletedAt.is_none()
+                        && !note.isTemplate
+                    {
+                        self.trash_selected(window, cx);
+                    }
                 }
             }
             ShortcutId::SelectAll => {
@@ -9713,16 +9823,63 @@ impl InkwellShell {
         )
     }
 
+fn collect_markdown_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            Self::collect_markdown_files(&path, out);
+        } else if path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| {
+                ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown")
+            })
+            .unwrap_or(false)
+        {
+            out.push(path);
+        }
+    }
+}
+
     fn import_markdown_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = rfd::FileDialog::new()
+        let Some(paths) = rfd::FileDialog::new()
             .add_filter("Markdown", &["md"])
-            .pick_files();
-        let Some(paths) = paths else {
+            .pick_files()
+        else {
             return;
         };
         if paths.is_empty() {
             return;
         }
+        self.import_markdown_paths(paths, window, cx);
+    }
+
+    fn import_markdown_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(folder) = rfd::FileDialog::new().pick_folder() else {
+            return;
+        };
+        let mut paths = Vec::new();
+        Self::collect_markdown_files(&folder, &mut paths);
+        if paths.is_empty() {
+            self.push_toast(
+                "No Markdown files found in that folder".to_string(),
+                ToastKind::Error,
+                cx,
+            );
+            return;
+        }
+        self.import_markdown_paths(paths, window, cx);
+    }
+
+    fn import_markdown_paths(
+        &mut self,
+        paths: Vec<std::path::PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let candidate = self.data.settings.lastBookId.clone();
         let book_id = if self
             .data
@@ -10413,6 +10570,17 @@ impl InkwellShell {
                             theme,
                             "Import Markdown files…",
                             |this, window, cx| this.import_markdown_files(window, cx),
+                            cx,
+                        )
+                        .into_any_element(),
+                    ))
+                    .child(self.setting_row(
+                        theme,
+                        "Import Folder",
+                        self.setting_button(
+                            theme,
+                            "Import Folder…",
+                            |this, window, cx| this.import_markdown_folder(window, cx),
                             cx,
                         )
                         .into_any_element(),
