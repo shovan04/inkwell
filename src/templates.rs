@@ -724,3 +724,74 @@ pub fn process_template_text(source: &str, title: Option<&str>, ts: i64) -> Stri
 pub fn render_template_text(template: &str, ts: i64) -> String {
     process_template_text(template, None, ts)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixed_ts() -> i64 {
+        1_700_000_000_000
+    }
+
+    #[test]
+    fn strips_instruction_blockquotes() {
+        let src = "> # ! Instructions\n> Do not paste this.\n\nReal body {{title}}.\n";
+        let out = process_template_text(src, Some("Note"), fixed_ts());
+        assert!(!out.contains("Instructions"));
+        assert!(!out.contains("Do not paste this"));
+        assert!(out.contains("Real body Note."));
+    }
+
+    #[test]
+    fn fills_placeholders_and_uuid() {
+        let out = process_template_text(
+            "{{title}} | {{date}} | {{time}} | {{datetime}} | {% uuid %}",
+            Some("My note"),
+            fixed_ts(),
+        );
+        let date = format_date(fixed_ts());
+        let time = format_time(fixed_ts());
+        assert!(out.starts_with("My note | "));
+        assert!(out.contains(&date));
+        assert!(out.contains(&time));
+        assert!(out.contains(&format!("{date} {time}")));
+        let uuid_part = out.rsplit(" | ").next().unwrap();
+        assert_eq!(uuid_part.len(), 32);
+        assert!(uuid_part.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn renders_liquid_date() {
+        let out = process_template_text("{{ 'now' | date: '%Y-%m-%d' }}", None, fixed_ts());
+        assert_eq!(out, format_date(fixed_ts()));
+    }
+
+    #[test]
+    fn lists_custom_templates_first_with_tag_names() {
+        let tag = crate::data::Tag {
+            id: "tag-1".into(),
+            name: "Rust".into(),
+            color: "#ff0000".into(),
+        };
+        let note = crate::data::Note {
+            id: "note-t1".into(),
+            title: "My template".into(),
+            body: "Body".into(),
+            bookId: "book-1".into(),
+            tags: vec!["tag-1".into()],
+            status: "none".into(),
+            pinned: false,
+            createdAt: 0,
+            updatedAt: 0,
+            deletedAt: None,
+            isTemplate: true,
+            trashedFromBookId: None,
+        };
+        let entries = list_all_templates(&[note], &[tag]);
+        assert_eq!(entries.len(), 1 + BUILTIN_TEMPLATES.len());
+        assert_eq!(entries[0].kind, "custom");
+        assert_eq!(entries[0].name, "My template");
+        assert_eq!(entries[0].tags, vec!["Rust"]);
+        assert_eq!(entries[0].note_id.as_deref(), Some("note-t1"));
+    }
+}
