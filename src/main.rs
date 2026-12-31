@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight,
-    HighlightStyle, KeyBinding, KeyDownEvent, Point, Render, Rgba, SharedString, Stateful,
+    HighlightStyle, KeyBinding, KeyDownEvent, MouseButton, Point, Render, Rgba, SharedString,
     StyledText, Subscription, Window, Pixels,
     WindowBounds, WindowOptions, actions, anchored, deferred, div, point, prelude::*, px, relative,
     rgb, rgba, size,
@@ -194,6 +194,19 @@ fn format_datetime(ts: i64) -> String {
     )
 }
 
+fn format_iso(ts: i64) -> String {
+    let secs = ts.div_euclid(1000);
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let (y, m, d) = civil_from_days(days);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
+}
+
 /// The current view (what the note list shows).
 #[derive(Debug, Clone, PartialEq)]
 enum View {
@@ -299,6 +312,107 @@ struct Toast {
     message: String,
     kind: ToastKind,
     action: Option<(String, ToastAction)>,
+}
+
+#[derive(Debug, Clone)]
+enum MenuAction {
+    SetView(View),
+    NewNoteInBook(String),
+    TogglePin(String),
+    DuplicateNote(String),
+    MoveNotesDialog { ids: Vec<String>, mode: MoveMode },
+    TrashNotes(Vec<String>),
+    RestoreNotes(Vec<String>),
+    DeleteForeverDialog { ids: Vec<String> },
+    SetStatus { note_id: String, status: String },
+    SetNoteBook { note_id: String, book_id: String },
+    SetTagColor { tag_id: String, color: String },
+    AddTagToNote { note_id: String, tag_id: String },
+    RemoveTagFromNote { note_id: String, tag_id: String },
+    CopyNoteLink(String),
+    CopyNoteMarkdown(String),
+    ToggleDistractionFree,
+    ToggleBookCollapsed(String),
+    EmptyTrash,
+    NewSubNotebook(String),
+    RenameNotebook(String),
+    DeleteNotebook(String),
+    RenameTag(String),
+    DeleteTag(String),
+    NewTag,
+}
+
+#[derive(Debug, Clone)]
+enum MenuEntry {
+    Item {
+        label: String,
+        icon: Option<LucideIcon>,
+        dot_color: Option<Rgba>,
+        hint: Option<String>,
+        checked: bool,
+        disabled: bool,
+        danger: bool,
+        action: Option<MenuAction>,
+    },
+    Separator,
+    Swatches { tag_id: String, active: String },
+}
+
+#[derive(Debug, Clone)]
+struct AppMenu {
+    x: f32,
+    y: f32,
+    entries: Vec<MenuEntry>,
+}
+
+fn menu_entry(
+    label: impl Into<String>,
+    icon: Option<LucideIcon>,
+    action: MenuAction,
+    danger: bool,
+) -> MenuEntry {
+    MenuEntry::Item {
+        label: label.into(),
+        icon,
+        dot_color: None,
+        hint: None,
+        checked: false,
+        disabled: false,
+        danger,
+        action: Some(action),
+    }
+}
+
+fn menu_check(
+    label: impl Into<String>,
+    icon: Option<LucideIcon>,
+    dot_color: Option<Rgba>,
+    checked: bool,
+    action: MenuAction,
+) -> MenuEntry {
+    MenuEntry::Item {
+        label: label.into(),
+        icon,
+        dot_color,
+        hint: None,
+        checked,
+        disabled: false,
+        danger: false,
+        action: Some(action),
+    }
+}
+
+fn menu_separator() -> MenuEntry {
+    MenuEntry::Separator
+}
+
+fn menu_navigable(entries: &[MenuEntry]) -> Vec<usize> {
+    entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| matches!(e, MenuEntry::Item { disabled: false, action: Some(_), .. }))
+        .map(|(i, _)| i)
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -538,9 +652,24 @@ fn all_palette_items(data: &PersistedData) -> Vec<PaletteItem> {
 }
 
 fn filtered_items(data: &PersistedData, query: &str) -> Vec<PaletteItem> {
+    let (prefix, term) = if let Some(rest) = query.strip_prefix("b ") {
+        (Some('b'), rest)
+    } else if let Some(rest) = query.strip_prefix("t ") {
+        (Some('t'), rest)
+    } else if let Some(rest) = query.strip_prefix("n ") {
+        (Some('n'), rest)
+    } else {
+        (None, query)
+    };
     all_palette_items(data)
         .into_iter()
-        .filter(|it| fuzzy_match(query, &it.label))
+        .filter(|it| match prefix {
+            Some('b') => it.hint == "notebook",
+            Some('t') => it.hint == "tag",
+            Some('n') => it.hint == "note",
+            _ => true,
+        })
+        .filter(|it| fuzzy_match(term, &it.label))
         .collect()
 }
 
@@ -661,12 +790,14 @@ struct InkwellShell {
     tag_popover_active: usize,
     tag_popover_pos: Point<Pixels>,
     tag_popover_focus: FocusHandle,
+    menu: Option<AppMenu>,
+    menu_active: Option<usize>,
+    menu_focus: FocusHandle,
     editor_mode: EditorMode,
     distraction_free: bool,
     title_editor: Entity<TextEditor>,
     body_editor: Entity<TextEditor>,
     preview_cache: Option<(String, Vec<Block>)>,
-    note_menu_open: bool,
     palette_open: bool,
     palette_query: String,
     palette_selected: usize,
@@ -683,6 +814,7 @@ impl InkwellShell {
         let search_focus = cx.focus_handle();
         let dialog_focus = cx.focus_handle();
         let tag_popover_focus = cx.focus_handle();
+        let menu_focus = cx.focus_handle();
         let theme = theme::find(&data.settings.themeId)
             .or_else(|| theme::find("midnight"))
             .unwrap();
@@ -740,7 +872,6 @@ impl InkwellShell {
             title_editor,
             body_editor,
             preview_cache: None,
-            note_menu_open: false,
             dialog: None,
             dialog_name: String::new(),
             dialog_icon: String::new(),
@@ -756,6 +887,9 @@ impl InkwellShell {
             tag_popover_active: 0,
             tag_popover_pos: point(px(0.), px(0.)),
             tag_popover_focus,
+            menu: None,
+            menu_active: None,
+            menu_focus,
             palette_open: false,
             palette_query: String::new(),
             palette_selected: 0,
@@ -861,7 +995,6 @@ impl InkwellShell {
     /// Load a note into the editor without changing the multi-selection.
     fn load_note(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.selected_note_id = id.clone();
-        self.note_menu_open = false;
         let theme = self.current_theme();
         let (title, body, read_only) = match id
             .as_ref()
@@ -1229,8 +1362,7 @@ impl InkwellShell {
                 next_ids = self.selected_note_id.iter().cloned().collect();
             }
             self.selected_ids = next_ids;
-            self.note_menu_open = false;
-            cx.notify();
+                cx.notify();
         }
         let count = id_set.len();
         let undo_ids: Vec<String> = id_set.iter().cloned().collect();
@@ -1663,8 +1795,7 @@ impl InkwellShell {
             self.palette_open = true;
             self.palette_query.clear();
             self.palette_selected = 0;
-            self.note_menu_open = false;
-            window.focus(&self.palette_focus, cx);
+                window.focus(&self.palette_focus, cx);
             cx.notify();
         }
     }
@@ -1679,10 +1810,9 @@ impl InkwellShell {
             self.close_dialog(cx);
             changed = true;
         }
-        if self.note_menu_open {
-            self.note_menu_open = false;
+        if self.menu.is_some() {
+            self.close_menu(cx);
             changed = true;
-            cx.notify();
         }
         let _ = changed;
     }
@@ -1716,7 +1846,6 @@ impl InkwellShell {
 
     fn set_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
         self.view = view;
-        self.note_menu_open = false;
         self.search.clear();
         self.search_global = matches!(self.view, View::All);
         let list = self.visible_notes();
@@ -1832,6 +1961,7 @@ impl InkwellShell {
         let theme = self.current_theme();
         let pl = px(6.0 + depth as f32 * 14.0);
         let id = format!("nb-{}", nb.id);
+        let nb_menu_id = nb.id.clone();
         let view = View::Notebook(nb.id.clone());
         let bg = if active {
             theme.active_neutral()
@@ -1867,7 +1997,15 @@ impl InkwellShell {
             .hover(|s| s.bg(theme.hover()))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.set_view(view.clone(), window, cx);
-            }));
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    if event.button == MouseButton::Right {
+                        this.open_notebook_context_menu(&nb_menu_id, event.position, window, cx);
+                    }
+                }),
+            );
         if has_children {
             let nb_id = nb.id.clone();
             row = row.child(
@@ -2141,11 +2279,21 @@ impl InkwellShell {
                     .child(snippet_el),
             );
         }
+        let menu_note_id = note_id.clone();
+        let card = card.on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                if event.button == MouseButton::Right {
+                    this.open_note_context_menu(&menu_note_id, event.position, window, cx);
+                }
+            }),
+        );
+        let click_note_id = note_id.clone();
         card.on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
             let modifiers = event.modifiers();
             let additive = modifiers.platform || modifiers.control;
             let range = modifiers.shift;
-            this.select_note_click(&note_id, additive, range, window, cx);
+            this.select_note_click(&click_note_id, additive, range, window, cx);
         }))
     }
 
@@ -2191,14 +2339,21 @@ impl InkwellShell {
                 live_notes.iter().filter(|n| ids.contains(&n.bookId)).count()
             })
             .collect();
+        let parent_for_new = match &self.view {
+            View::Notebook(id) => Some(id.clone()),
+            _ => None,
+        };
 
         let mut nav = div()
+            .id("sidebar-nav")
             .flex()
             .flex_col()
             .gap(px(2.))
             .p_2()
             .w(px(232.))
-            .h_full()
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
             .flex_shrink_0()
             .bg(theme.sidebar())
             .border_r_1()
@@ -2239,10 +2394,57 @@ impl InkwellShell {
                 div()
                     .mt_2()
                     .px_2()
+                    .flex()
+                    .items_center()
+                    .justify_between()
                     .text_size(px(11.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text_3())
-                    .child("NOTEBOOKS"),
+                    .child(div().child("NOTEBOOKS"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(1.))
+                            .child(
+                                div()
+                                    .id("sidebar-search-notebook")
+                                    .size(px(20.))
+                                    .rounded(px(4.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(theme.text_3())
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+                                    .child(lucide(LucideIcon::Search).size(px(13.)))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_palette_with_query("b ", window, cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("sidebar-new-notebook")
+                                    .size(px(20.))
+                                    .rounded(px(4.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(theme.text_3())
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+                                    .child(lucide(LucideIcon::Plus).size(px(13.)))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.open_dialog(
+                                            DialogState::NewNotebook {
+                                                parent_id: parent_for_new.clone(),
+                                            },
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            ),
+                    ),
             );
         for (nb, depth, count) in self.visible_notebook_tree(&depths, &book_counts) {
             let active = matches!(&self.view, View::Notebook(id) if id == &nb.id);
@@ -2265,10 +2467,51 @@ impl InkwellShell {
             div()
                 .mt_2()
                 .px_2()
+                .flex()
+                .items_center()
+                .justify_between()
                 .text_size(px(11.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text_3())
-                .child("TAGS"),
+                .child(div().child("TAGS"))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(1.))
+                        .child(
+                            div()
+                                .id("sidebar-search-tag")
+                                .size(px(20.))
+                                .rounded(px(4.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_color(theme.text_3())
+                                .cursor_pointer()
+                                .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+                                .child(lucide(LucideIcon::Search).size(px(13.)))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_palette_with_query("t ", window, cx);
+                                })),
+                        )
+                        .child(
+                            div()
+                                .id("sidebar-new-tag")
+                                .size(px(20.))
+                                .rounded(px(4.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_color(theme.text_3())
+                                .cursor_pointer()
+                                .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+                                .child(lucide(LucideIcon::Plus).size(px(13.)))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_dialog(DialogState::NewTag, window, cx);
+                                })),
+                        ),
+                ),
         );
         if self.data.tags.is_empty() {
             nav = nav.child(
@@ -2289,7 +2532,93 @@ impl InkwellShell {
                 ),
             );
         }
-        nav
+        let footer = div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .px(px(10.))
+            .py(px(8.))
+            .border_t_1()
+            .border_color(theme.border_subtle())
+            .child(
+                div()
+                    .id("sidebar-save-status")
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(4.))
+                    .py(px(2.))
+                    .rounded(px(4.))
+                    .text_size(px(11.5))
+                    .text_color(theme.text_3())
+                    .child(lucide(LucideIcon::CircleCheck).size(px(13.)).text_color(theme.success()))
+                    .child("Autosave on")
+                    .on_click(cx.listener(|this, _, _window, cx| {
+                        this.persist();
+                        this.push_toast("Workspace saved", ToastKind::Success, cx);
+                    })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .id("sidebar-commands")
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .h(px(26.))
+                            .px(px(7.))
+                            .rounded(px(5.))
+                            .text_size(px(11.5))
+                            .text_color(theme.text_3())
+                            .cursor_pointer()
+                            .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+                            .child(lucide(LucideIcon::Command).size(px(12.)))
+                            .child("K")
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(theme.text_4())
+                                    .child("Commands"),
+                            )
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_palette_with_query("", window, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("sidebar-hide")
+                            .size(px(24.))
+                            .rounded(px(5.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(theme.text_3())
+                            .cursor_pointer()
+                            .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+                            .child(lucide(LucideIcon::PanelLeftClose).size(px(15.)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.data.settings.sidebarVisible = false;
+                                this.persist();
+                                cx.notify();
+                            })),
+                    ),
+            );
+        let sidebar = div()
+            .flex()
+            .flex_col()
+            .h_full()
+            .w(px(232.))
+            .flex_shrink_0()
+            .bg(theme.sidebar())
+            .child(nav)
+            .child(footer);
+        sidebar
     }
 
     fn visible_notebook_tree<'a>(
@@ -2338,6 +2667,7 @@ impl InkwellShell {
     ) -> gpui::Stateful<Div> {
         let theme = self.current_theme();
         let id = format!("tag-{}", tag.id);
+        let tag_menu_id = tag.id.clone();
         let view = View::Tag(tag.id.clone());
         let bg = if active {
             theme.active_neutral()
@@ -2377,6 +2707,14 @@ impl InkwellShell {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.set_view(view.clone(), window, cx);
             }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    if event.button == MouseButton::Right {
+                        this.open_tag_context_menu(&tag_menu_id, event.position, window, cx);
+                    }
+                }),
+            )
     }
 
     fn render_list(
@@ -2422,19 +2760,48 @@ impl InkwellShell {
                     )
                     .child(
                         div()
-                            .id("new-note-btn")
-                            .size(px(28.))
-                            .rounded(px(6.))
                             .flex()
                             .items_center()
-                            .justify_center()
-                            .text_color(theme.text_2())
-                            .hover(|s| s.bg(theme.hover()))
-                            .cursor_pointer()
-                            .child(lucide(LucideIcon::SquarePen).size(px(17.)))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.create_note(window, cx);
-                            })),
+                            .gap(px(2.))
+                            .child(
+                                if !self.data.settings.sidebarVisible {
+                                    div()
+                                        .id("show-sidebar-btn")
+                                        .size(px(28.))
+                                        .rounded(px(6.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_color(theme.text_2())
+                                        .hover(|s| s.bg(theme.hover()))
+                                        .cursor_pointer()
+                                        .child(lucide(LucideIcon::PanelLeftOpen).size(px(16.)))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.data.settings.sidebarVisible = true;
+                                            this.persist();
+                                            cx.notify();
+                                        }))
+                                        .into_any_element()
+                                } else {
+                                    div().into_any_element()
+                                },
+                            )
+                            .child(
+                                div()
+                                    .id("new-note-btn")
+                                    .size(px(28.))
+                                    .rounded(px(6.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(theme.text_2())
+                                    .hover(|s| s.bg(theme.hover()))
+                                    .cursor_pointer()
+                                    .child(lucide(LucideIcon::SquarePen).size(px(17.)))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.create_note(window, cx);
+                                    })),
+                            ),
                     ),
             );
 
@@ -3954,137 +4321,6 @@ impl InkwellShell {
         window.focus(&focus, cx);
     }
 
-    fn render_note_menu(&self, theme: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
-        let Some(note) = self.selected_note().cloned() else {
-            return div().id("note-menu-empty");
-        };
-        let read_only = note.deletedAt.is_some();
-        let mut items: Vec<AnyElement> = Vec::new();
-        let push_item = |items: &mut Vec<AnyElement>,
-                             label: &str,
-                             icon: LucideIcon,
-                             danger: bool,
-                             action: Box<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>,
-                             cx: &mut Context<Self>| {
-            let color = if danger { theme.danger_text() } else { theme.text() };
-            items.push(
-                div()
-                    .id(SharedString::from(format!("menu-{}", label)))
-                    .h(px(28.))
-                    .px(px(8.))
-                    .pl(px(6.))
-                    .rounded(px(6.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .text_size(px(12.5))
-                    .text_color(color)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme.hover()))
-                    .child(lucide(icon).size(px(15.)).text_color(if danger {
-                        theme.danger_text()
-                    } else {
-                        theme.text_2()
-                    }))
-                    .child(label.to_string())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        action(this, window, cx);
-                    }))
-                    .into_any_element(),
-            );
-        };
-        if read_only {
-            let id = note.id.clone();
-            push_item(
-                &mut items,
-                "Restore Note",
-                LucideIcon::RotateCcw,
-                false,
-                Box::new(move |this, window, cx| {
-                    this.note_menu_open = false;
-                    this.restore_note(&id, None, window, cx);
-                }),
-                cx,
-            );
-            let id2 = note.id.clone();
-            push_item(
-                &mut items,
-                "Delete Permanently…",
-                LucideIcon::Trash2,
-                true,
-                Box::new(move |this, window, cx| {
-                    this.note_menu_open = false;
-                    this.open_dialog(DialogState::DeleteForever { ids: vec![id2.clone()] }, window, cx);
-                    cx.notify();
-                }),
-                cx,
-            );
-        } else {
-            let pinned = note.pinned;
-            push_item(
-                &mut items,
-                if pinned { "Unpin Note" } else { "Pin Note" },
-                LucideIcon::Pin,
-                false,
-                Box::new(move |this, _window, cx| {
-                    this.note_menu_open = false;
-                    this.toggle_pin(cx);
-                }),
-                cx,
-            );
-            push_item(
-                &mut items,
-                "Duplicate Note",
-                LucideIcon::Copy,
-                false,
-                Box::new(move |this, window, cx| {
-                    this.note_menu_open = false;
-                    this.duplicate_note(window, cx);
-                }),
-                cx,
-            );
-            items.push(
-                div()
-                    .h(px(1.))
-                    .mx(px(6.))
-                    .my(px(4.))
-                    .bg(theme.border_subtle())
-                    .into_any_element(),
-            );
-            push_item(
-                &mut items,
-                "Move to Trash",
-                LucideIcon::Trash2,
-                true,
-                Box::new(move |this, window, cx| {
-                    this.note_menu_open = false;
-                    this.trash_selected(window, cx);
-                }),
-                cx,
-            );
-        }
-        div()
-            .id("note-menu")
-            .absolute()
-            .top(px(44.))
-            .right(px(14.))
-            .w(px(236.))
-            .p(px(5.))
-            .rounded(px(10.))
-            .bg(theme.elevated())
-            .border_1()
-            .border_color(theme.border())
-            .shadow_lg()
-            .flex()
-            .flex_col()
-            .occlude()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.note_menu_open = false;
-                cx.notify();
-            }))
-            .children(items)
-    }
-
     fn render_editor(&self, blocks: &[Block], cx: &mut Context<Self>) -> AnyElement {
         let theme = self.current_theme();
         let Some(note) = self.selected_note().cloned() else {
@@ -4098,6 +4334,10 @@ impl InkwellShell {
                 .child(self.render_empty_editor(cx))
                 .into_any_element();
         };
+        let note_id = note.id.clone();
+        let more_id = note_id.clone();
+        let book_menu_id = note_id.clone();
+        let status_menu_id = note_id.clone();
         let read_only = note.deletedAt.is_some();
         let show_toolbar = self.data.settings.showToolbar && !read_only && self.editor_mode != EditorMode::Preview;
 
@@ -4181,9 +4421,8 @@ impl InkwellShell {
                 .cursor_pointer()
                 .hover(|s| s.bg(theme.hover()))
                 .child(lucide(LucideIcon::Ellipsis).size(px(17.)))
-                .on_click(cx.listener(|this, _, _window, cx| {
-                    this.note_menu_open = !this.note_menu_open;
-                    cx.notify();
+                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    this.open_note_more_menu(&more_id, event.position(), window, cx);
                 })),
         );
         section = section.child(title_row);
@@ -4237,7 +4476,10 @@ impl InkwellShell {
                     .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
                     .child(lucide(book_icon).size(px(14.)))
                     .child(book_label)
-                    .child(lucide(LucideIcon::ChevronDown).size(px(12.)).text_color(theme.text_3())),
+                    .child(lucide(LucideIcon::ChevronDown).size(px(12.)).text_color(theme.text_3()))
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        this.open_notebook_meta_menu(&book_menu_id, event.position(), window, cx);
+                    })),
             );
             meta_row = meta_row.child(
                 div()
@@ -4255,8 +4497,8 @@ impl InkwellShell {
                     .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(status_dot))
                     .child(status_label(&note.status))
                     .child(lucide(LucideIcon::ChevronDown).size(px(12.)).text_color(theme.text_3()))
-                    .on_click(cx.listener(|this, _, _window, cx| {
-                        this.cycle_status(cx);
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        this.open_status_menu(&status_menu_id, event.position(), window, cx);
                     })),
             );
             meta_row = meta_row.child(self.render_tag_editor(&note, &theme, cx));
@@ -4390,10 +4632,6 @@ impl InkwellShell {
             .child(format!("{words} {}", if words == 1 { "word" } else { "words" }))
             .child(format!("{chars} chars"));
         section = section.child(status);
-
-        if self.note_menu_open {
-            section = section.child(self.render_note_menu(&theme, cx));
-        }
 
         section.into_any_element()
     }
@@ -6535,6 +6773,844 @@ impl InkwellShell {
         popover.into_any_element()
     }
 
+    fn open_palette_with_query(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette_open = true;
+        self.palette_query = query.to_string();
+        self.palette_selected = 0;
+        window.focus(&self.palette_focus, cx);
+        cx.notify();
+    }
+
+    fn open_menu(
+        &mut self,
+        entries: Vec<MenuEntry>,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = Some(AppMenu {
+            x: position.x.into(),
+            y: position.y.into(),
+            entries,
+        });
+        self.menu_active = None;
+        self.tag_popover_open = false;
+        window.focus(&self.menu_focus, cx);
+        cx.notify();
+    }
+
+    fn close_menu(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.menu_active = None;
+        cx.notify();
+    }
+
+    fn note_by_id(&self, id: &str) -> Option<Note> {
+        self.data.notes.iter().find(|n| &n.id == id).cloned()
+    }
+
+    fn note_to_markdown_text(&self, note: &Note) -> String {
+        let tag_names: Vec<String> = note
+            .tags
+            .iter()
+            .filter_map(|id| self.data.tags.iter().find(|t| &t.id == id).map(|t| t.name.clone()))
+            .collect();
+        let path = notebook_path(&self.data, &note.bookId);
+        let title = if note.title.trim().is_empty() {
+            "Untitled"
+        } else {
+            note.title.trim()
+        };
+        let yaml = |value: &str| format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""));
+        let mut lines = vec!["---".to_string()];
+        lines.push(format!("title: {}", yaml(title)));
+        lines.push(format!("notebook: {}", yaml(&path)));
+        lines.push(format!(
+            "tags: [{}]",
+            tag_names.iter().map(|t| yaml(t)).collect::<Vec<_>>().join(", ")
+        ));
+        lines.push(format!("status: {}", note.status));
+        if note.pinned {
+            lines.push("pinned: true".into());
+        }
+        lines.push(format!("created: {}", format_iso(note.createdAt)));
+        lines.push(format!("updated: {}", format_iso(note.updatedAt)));
+        lines.push("---".into());
+        lines.push(String::new());
+        let body = note.body.replace("\r\n", "\n");
+        let first_line = body.trim_start().split('\n').next().unwrap_or("").trim().to_lowercase();
+        if first_line != format!("# {}", title).to_lowercase() {
+            lines.push(format!("# {title}"));
+            lines.push(String::new());
+        }
+        lines.push(body);
+        lines.join("\n").trim_end().to_string() + "\n"
+    }
+
+    fn copy_text_to_clipboard(
+        &mut self,
+        text: String,
+        message: &str,
+        cx: &mut Context<Self>,
+    ) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.push_toast(message.to_string(), ToastKind::Success, cx);
+    }
+
+    fn run_menu_action(
+        &mut self,
+        action: MenuAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            MenuAction::SetView(view) => self.set_view(view, window, cx),
+            MenuAction::NewNoteInBook(book) => {
+                self.view = View::Notebook(book.clone());
+                self.search.clear();
+                self.search_global = true;
+                self.create_note(window, cx);
+            }
+            MenuAction::TogglePin(id) => {
+                if self.selected_note_id.as_deref() != Some(id.as_str()) {
+                    self.select_note(Some(id), window, cx);
+                }
+                self.toggle_pin(cx);
+            }
+            MenuAction::DuplicateNote(id) => {
+                if self.selected_note_id.as_deref() != Some(id.as_str()) {
+                    self.select_note(Some(id), window, cx);
+                }
+                self.duplicate_note(window, cx);
+            }
+            MenuAction::MoveNotesDialog { ids, mode } => {
+                self.open_dialog(DialogState::MoveNotes { ids, mode }, window, cx);
+            }
+            MenuAction::TrashNotes(ids) => self.trash_notes(ids, window, cx),
+            MenuAction::RestoreNotes(ids) => self.restore_notes(ids, None, window, cx),
+            MenuAction::DeleteForeverDialog { ids } => {
+                self.open_dialog(DialogState::DeleteForever { ids }, window, cx);
+            }
+            MenuAction::SetStatus { note_id, status } => {
+                if self.selected_note_id.as_deref() != Some(note_id.as_str()) {
+                    self.select_note(Some(note_id), window, cx);
+                }
+                self.set_status(&status, cx);
+            }
+            MenuAction::SetNoteBook { note_id, book_id } => {
+                let select_id = note_id.clone();
+                if self.selected_note_id.as_deref() != Some(note_id.as_str()) {
+                    self.select_note(Some(select_id), window, cx);
+                }
+                self.move_notes_to_book(vec![note_id], &book_id, window, cx);
+            }
+            MenuAction::SetTagColor { tag_id, color } => self.set_tag_color(&tag_id, &color, cx),
+            MenuAction::AddTagToNote { note_id, tag_id } => {
+                self.add_tag_to_note(&note_id, &tag_id);
+                cx.notify();
+            }
+            MenuAction::RemoveTagFromNote { note_id, tag_id } => {
+                self.remove_tag_from_note(&note_id, &tag_id, window, cx);
+            }
+            MenuAction::CopyNoteLink(id) => {
+                if let Some(note) = self.note_by_id(&id) {
+                    let link = format!(
+                        "[{}](inkwell://note/{})",
+                        if note.title.trim().is_empty() { "Untitled" } else { note.title.trim() },
+                        note.id
+                    );
+                    self.copy_text_to_clipboard(link, "Note link copied", cx);
+                }
+            }
+            MenuAction::CopyNoteMarkdown(id) => {
+                if let Some(note) = self.note_by_id(&id) {
+                    let markdown = self.note_to_markdown_text(&note);
+                    self.copy_text_to_clipboard(markdown, "Note copied as Markdown", cx);
+                }
+            }
+            MenuAction::ToggleDistractionFree => {
+                self.toggle_distraction_free(&ToggleDistractionFree, window, cx);
+            }
+            MenuAction::ToggleBookCollapsed(id) => {
+                let next = !self
+                    .data
+                    .settings
+                    .collapsedBooks
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(false);
+                self.data
+                    .settings
+                    .collapsedBooks
+                    .insert(id, next);
+                self.persist();
+                cx.notify();
+            }
+            MenuAction::EmptyTrash => self.open_dialog(DialogState::EmptyTrash, window, cx),
+            MenuAction::NewSubNotebook(parent) => {
+                self.open_dialog(DialogState::NewNotebook { parent_id: Some(parent) }, window, cx);
+            }
+            MenuAction::RenameNotebook(id) => {
+                self.open_dialog(DialogState::RenameNotebook { id }, window, cx);
+            }
+            MenuAction::DeleteNotebook(id) => {
+                self.open_dialog(DialogState::DeleteNotebook { id }, window, cx);
+            }
+            MenuAction::RenameTag(id) => self.open_dialog(DialogState::RenameTag { id }, window, cx),
+            MenuAction::DeleteTag(id) => self.open_dialog(DialogState::DeleteTag { id }, window, cx),
+            MenuAction::NewTag => self.open_dialog(DialogState::NewTag, window, cx),
+        }
+    }
+
+    fn menu_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ks = &event.keystroke;
+        let entries = match &self.menu {
+            Some(menu) => menu.entries.clone(),
+            None => return,
+        };
+        let nav = menu_navigable(&entries);
+        match ks.key.as_str() {
+            "escape" => self.close_menu(cx),
+            "enter" => {
+                let Some(idx) = self.menu_active.filter(|i| nav.contains(i)) else {
+                    return;
+                };
+                let action = match entries.get(idx) {
+                    Some(MenuEntry::Item {
+                        action: Some(action),
+                        disabled: false,
+                        ..
+                    }) => Some(action.clone()),
+                    _ => None,
+                };
+                if let Some(action) = action {
+                    self.close_menu(cx);
+                    self.run_menu_action(action, window, cx);
+                }
+            }
+            "arrow_down" | "down" => {
+                if nav.is_empty() {
+                    return;
+                }
+                let current = self.menu_active.unwrap_or(0);
+                let pos = nav
+                    .iter()
+                    .position(|i| *i == current)
+                    .map(|p| (p + 1) % nav.len())
+                    .unwrap_or(0);
+                self.menu_active = Some(nav[pos]);
+                cx.notify();
+            }
+            "arrow_up" | "up" => {
+                if nav.is_empty() {
+                    return;
+                }
+                let current = self.menu_active.unwrap_or(0);
+                let pos = nav
+                    .iter()
+                    .position(|i| *i == current)
+                    .map(|p| (p + nav.len() - 1) % nav.len())
+                    .unwrap_or(0);
+                self.menu_active = Some(nav[pos]);
+                cx.notify();
+            }
+            "home" => {
+                if let Some(first) = nav.first() {
+                    self.menu_active = Some(*first);
+                    cx.notify();
+                }
+            }
+            "end" => {
+                if let Some(last) = nav.last() {
+                    self.menu_active = Some(*last);
+                    cx.notify();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn render_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(menu) = &self.menu else {
+            return div().into_any_element();
+        };
+        let theme = self.current_theme();
+        let mut items: Vec<AnyElement> = Vec::new();
+        for (index, entry) in menu.entries.iter().enumerate() {
+            match entry {
+                MenuEntry::Separator => {
+                    items.push(
+                        div()
+                            .h(px(1.))
+                            .mx(px(6.))
+                            .my(px(4.))
+                            .bg(theme.border_subtle())
+                            .into_any_element(),
+                    );
+                }
+                MenuEntry::Swatches { tag_id, active } => {
+                    let tag_id = tag_id.clone();
+                    let active = active.clone();
+                    let mut row = div()
+                        .id("menu-swatches")
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(7.))
+                        .px(px(9.))
+                        .py(px(6.));
+                    for (_, value) in TAG_COLORS {
+                        let value = value.to_string();
+                        let is_active = active == value;
+                        let tid = tag_id.clone();
+                        let color = value.clone();
+                        row = row.child(
+                            div()
+                                .id(SharedString::from(format!("menu-swatch-{value}")))
+                                .size(px(22.))
+                                .rounded_full()
+                                .bg(parse_hex_color(&value).unwrap_or(theme.accent()))
+                                .border_1()
+                                .border_color(if is_active {
+                                    theme.text()
+                                } else {
+                                    theme.border_subtle()
+                                })
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(if is_active {
+                                    lucide(LucideIcon::Check)
+                                        .size(px(12.))
+                                        .text_color(rgba(0xFFFFFFFF))
+                                        .into_any_element()
+                                } else {
+                                    div().into_any_element()
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.set_tag_color(&tid, &color, cx);
+                                    this.close_menu(cx);
+                                })),
+                        );
+                    }
+                    items.push(row.into_any_element());
+                }
+                MenuEntry::Item {
+                    label,
+                    icon,
+                    dot_color,
+                    hint,
+                    checked,
+                    disabled,
+                    danger,
+                    action,
+                } => {
+                    let action = action.clone();
+                    let disabled = *disabled;
+                    let danger = *danger;
+                    let checked = *checked;
+                    let label = label.clone();
+                    let hint = hint.clone();
+                    let icon = *icon;
+                    let dot = *dot_color;
+                    let active = self.menu_active == Some(index);
+                    items.push(
+                        div()
+                            .id(SharedString::from(format!("menu-item-{index}")))
+                            .w_full()
+                            .h(px(28.))
+                            .px(px(6.))
+                            .rounded(px(6.))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .bg(if active {
+                                theme.accent()
+                            } else {
+                                rgba(0x00000000)
+                            })
+                            .text_color(if disabled {
+                                theme.text_4()
+                            } else if active {
+                                theme.accent_contrast()
+                            } else if danger {
+                                theme.danger_text()
+                            } else {
+                                theme.text()
+                            })
+                            .cursor_pointer()
+                            .hover(|s| {
+                                if !disabled {
+                                    s.bg(theme.hover())
+                                } else {
+                                    s
+                                }
+                            })
+                            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                                this.menu_active = Some(index);
+                                cx.notify();
+                            }))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if disabled {
+                                    return;
+                                }
+                                this.close_menu(cx);
+                                if let Some(action) = action.clone() {
+                                    this.run_menu_action(action, window, cx);
+                                }
+                            }))
+                            .child(match icon {
+                                Some(icon) => lucide(icon)
+                                    .size(px(15.))
+                                    .text_color(if danger {
+                                        theme.danger_text()
+                                    } else {
+                                        theme.text_2()
+                                    })
+                                    .into_any_element(),
+                                None => div().into_any_element(),
+                            })
+                            .child(match dot {
+                                Some(color) => div()
+                                    .w(px(8.))
+                                    .h(px(8.))
+                                    .rounded_full()
+                                    .bg(color)
+                                    .into_any_element(),
+                                None => div().into_any_element(),
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .text_size(px(12.5))
+                                    .text_ellipsis()
+                                    .child(label),
+                            )
+                            .child(match hint {
+                                Some(hint) => div()
+                                    .text_size(px(11.))
+                                    .text_color(theme.text_3())
+                                    .child(hint)
+                                    .into_any_element(),
+                                None => div().into_any_element(),
+                            })
+                            .child(if checked {
+                                lucide(LucideIcon::Check)
+                                    .size(px(14.))
+                                    .into_any_element()
+                            } else {
+                                div().into_any_element()
+                            })
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
+        div()
+            .absolute()
+            .left(px(menu.x))
+            .top(px(menu.y))
+            .child(
+                div()
+                    .id("context-menu")
+                    .w(px(280.))
+                    .flex()
+                    .flex_col()
+                    .p(px(4.))
+                    .bg(theme.elevated())
+                    .border_1()
+                    .border_color(theme.border())
+                    .shadow_lg()
+                    .rounded(px(10.))
+                    .track_focus(&self.menu_focus)
+                    .on_key_down(cx.listener(Self::menu_key_down))
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
+                    .children(items),
+            )
+            .into_any_element()
+    }
+
+    fn open_note_context_menu(
+        &mut self,
+        note_id: &str,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.selected_ids.contains(&note_id.to_string()) {
+            self.select_note(Some(note_id.to_string()), window, cx);
+        }
+        let Some(note) = self.note_by_id(note_id) else {
+            return;
+        };
+        let ids = self.selected_ids.clone();
+        let live_ids: Vec<String> = ids
+            .iter()
+            .filter(|id| {
+                self.data
+                    .notes
+                    .iter()
+                    .any(|n| n.id == **id && n.deletedAt.is_none() && !n.isTemplate)
+            })
+            .cloned()
+            .collect();
+        let trashed_ids: Vec<String> = ids
+            .iter()
+            .filter(|id| {
+                self.data
+                    .notes
+                    .iter()
+                    .any(|n| n.id == **id && n.deletedAt.is_some())
+            })
+            .cloned()
+            .collect();
+        let mut entries: Vec<MenuEntry> = Vec::new();
+        if note.deletedAt.is_some() {
+            let count = trashed_ids.len();
+            entries.push(menu_entry(
+                if count == 1 {
+                    "Restore Note".to_string()
+                } else {
+                    format!("Restore {count} Notes")
+                },
+                Some(LucideIcon::RotateCcw),
+                MenuAction::RestoreNotes(trashed_ids.clone()),
+                false,
+            ));
+            entries.push(menu_entry(
+                "Restore to Notebook…",
+                Some(LucideIcon::FolderInput),
+                MenuAction::MoveNotesDialog {
+                    ids: trashed_ids.clone(),
+                    mode: MoveMode::Restore,
+                },
+                false,
+            ));
+            entries.push(menu_separator());
+            entries.push(menu_entry(
+                if count == 1 {
+                    "Delete Permanently…".to_string()
+                } else {
+                    format!("Delete {count} Notes Permanently…")
+                },
+                Some(LucideIcon::Trash2),
+                MenuAction::DeleteForeverDialog { ids: trashed_ids },
+                true,
+            ));
+        } else {
+            let pinned = note.pinned;
+            entries.push(menu_entry(
+                if pinned {
+                    "Unpin Note"
+                } else {
+                    "Pin Note"
+                },
+                Some(if pinned {
+                    LucideIcon::PinOff
+                } else {
+                    LucideIcon::Pin
+                }),
+                MenuAction::TogglePin(note_id.to_string()),
+                false,
+            ));
+            entries.push(menu_entry(
+                "Duplicate Note",
+                Some(LucideIcon::Copy),
+                MenuAction::DuplicateNote(note_id.to_string()),
+                false,
+            ));
+            entries.push(menu_separator());
+            let count = live_ids.len();
+            entries.push(menu_entry(
+                if count == 1 {
+                    "Move to Notebook…".to_string()
+                } else {
+                    format!("Move {count} Notes to Notebook…")
+                },
+                Some(LucideIcon::FolderInput),
+                MenuAction::MoveNotesDialog {
+                    ids: live_ids.clone(),
+                    mode: MoveMode::Move,
+                },
+                false,
+            ));
+            entries.push(menu_separator());
+            entries.push(menu_entry(
+                "Copy Note Link",
+                Some(LucideIcon::Link2),
+                MenuAction::CopyNoteLink(note_id.to_string()),
+                false,
+            ));
+            entries.push(menu_entry(
+                "Copy as Markdown",
+                Some(LucideIcon::ClipboardCopy),
+                MenuAction::CopyNoteMarkdown(note_id.to_string()),
+                false,
+            ));
+            entries.push(menu_separator());
+            entries.push(menu_entry(
+                if count == 1 {
+                    "Move to Trash".to_string()
+                } else {
+                    format!("Move {count} Notes to Trash")
+                },
+                Some(LucideIcon::Trash2),
+                MenuAction::TrashNotes(live_ids),
+                true,
+            ));
+        }
+        self.open_menu(entries, position, window, cx);
+    }
+
+    fn open_notebook_context_menu(
+        &mut self,
+        notebook_id: &str,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(nb) = self.data.notebooks.iter().find(|b| &b.id == notebook_id).cloned() else {
+            return;
+        };
+        let disabled = self.data.notebooks.len() <= 1;
+        let entries = vec![
+            menu_entry(
+                "Open Notebook",
+                Some(LucideIcon::BookOpen),
+                MenuAction::SetView(View::Notebook(notebook_id.to_string())),
+                false,
+            ),
+            menu_entry(
+                "New Note in Notebook",
+                Some(LucideIcon::SquarePen),
+                MenuAction::NewNoteInBook(notebook_id.to_string()),
+                false,
+            ),
+            menu_entry(
+                "New Sub-notebook…",
+                Some(LucideIcon::FolderPlus),
+                MenuAction::NewSubNotebook(notebook_id.to_string()),
+                false,
+            ),
+            menu_separator(),
+            menu_entry(
+                "Rename…",
+                Some(LucideIcon::Pencil),
+                MenuAction::RenameNotebook(notebook_id.to_string()),
+                false,
+            ),
+            menu_separator(),
+            MenuEntry::Item {
+                label: "Delete Notebook…".to_string(),
+                icon: Some(LucideIcon::Trash2),
+                dot_color: None,
+                hint: None,
+                checked: false,
+                disabled,
+                danger: true,
+                action: Some(MenuAction::DeleteNotebook(notebook_id.to_string())),
+            },
+        ];
+        let _ = nb;
+        self.open_menu(entries, position, window, cx);
+    }
+
+    fn open_tag_context_menu(
+        &mut self,
+        tag_id: &str,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tag) = self.data.tags.iter().find(|t| &t.id == tag_id).cloned() else {
+            return;
+        };
+        let entries = vec![
+            menu_entry(
+                format!("Show notes tagged #{}", tag.name),
+                Some(LucideIcon::Search),
+                MenuAction::SetView(View::Tag(tag_id.to_string())),
+                false,
+            ),
+            menu_separator(),
+            menu_entry(
+                "Rename…",
+                Some(LucideIcon::Pencil),
+                MenuAction::RenameTag(tag_id.to_string()),
+                false,
+            ),
+            MenuEntry::Swatches {
+                tag_id: tag_id.to_string(),
+                active: tag.color.clone(),
+            },
+            menu_separator(),
+            menu_entry(
+                "Delete Tag…",
+                Some(LucideIcon::Trash2),
+                MenuAction::DeleteTag(tag_id.to_string()),
+                true,
+            ),
+        ];
+        self.open_menu(entries, position, window, cx);
+    }
+
+    fn open_note_more_menu(
+        &mut self,
+        note_id: &str,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(note) = self.note_by_id(note_id) else {
+            return;
+        };
+        let pinned = note.pinned;
+        let entries = vec![
+            menu_entry(
+                if pinned {
+                    "Unpin Note"
+                } else {
+                    "Pin Note"
+                },
+                Some(if pinned {
+                    LucideIcon::PinOff
+                } else {
+                    LucideIcon::Pin
+                }),
+                MenuAction::TogglePin(note_id.to_string()),
+                false,
+            ),
+            menu_entry(
+                "Duplicate Note",
+                Some(LucideIcon::Copy),
+                MenuAction::DuplicateNote(note_id.to_string()),
+                false,
+            ),
+            menu_separator(),
+            menu_entry(
+                "Move to Notebook…",
+                Some(LucideIcon::FolderInput),
+                MenuAction::MoveNotesDialog {
+                    ids: vec![note_id.to_string()],
+                    mode: MoveMode::Move,
+                },
+                false,
+            ),
+            menu_separator(),
+            menu_entry(
+                "Copy Note Link",
+                Some(LucideIcon::Link2),
+                MenuAction::CopyNoteLink(note_id.to_string()),
+                false,
+            ),
+            menu_entry(
+                "Copy as Markdown",
+                Some(LucideIcon::ClipboardCopy),
+                MenuAction::CopyNoteMarkdown(note_id.to_string()),
+                false,
+            ),
+            menu_separator(),
+            menu_check(
+                "Distraction-Free Mode",
+                Some(LucideIcon::Eye),
+                None,
+                self.distraction_free,
+                MenuAction::ToggleDistractionFree,
+            ),
+            menu_separator(),
+            menu_entry(
+                "Move to Trash",
+                Some(LucideIcon::Trash2),
+                MenuAction::TrashNotes(vec![note_id.to_string()]),
+                true,
+            ),
+        ];
+        self.open_menu(entries, position, window, cx);
+    }
+
+    fn open_status_menu(
+        &mut self,
+        note_id: &str,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(note) = self.note_by_id(note_id) else {
+            return;
+        };
+        let theme = self.current_theme();
+        let mut entries: Vec<MenuEntry> = vec![menu_check(
+            "No status",
+            None,
+            Some(theme.text_3()),
+            note.status == "none",
+            MenuAction::SetStatus {
+                note_id: note_id.to_string(),
+                status: "none".to_string(),
+            },
+        )];
+        for status in STATUS_ORDER {
+            entries.push(menu_check(
+                status_label(status),
+                None,
+                Some(status_color(&theme, status)),
+                note.status == status,
+                MenuAction::SetStatus {
+                    note_id: note_id.to_string(),
+                    status: status.to_string(),
+                },
+            ));
+        }
+        self.open_menu(entries, position, window, cx);
+    }
+
+    fn open_notebook_meta_menu(
+        &mut self,
+        note_id: &str,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(note) = self.note_by_id(note_id) else {
+            return;
+        };
+        let current = note.bookId.clone();
+        let mut entries: Vec<MenuEntry> = Vec::new();
+        for (depth, nb) in self.books_flat() {
+            let label = if depth == 0 {
+                nb.name.clone()
+            } else {
+                notebook_path(&self.data, &nb.id)
+            };
+            entries.push(MenuEntry::Item {
+                label,
+                icon: Some(nb_icon(nb)),
+                dot_color: None,
+                hint: None,
+                checked: nb.id == current,
+                disabled: false,
+                danger: false,
+                action: Some(MenuAction::SetNoteBook {
+                    note_id: note_id.to_string(),
+                    book_id: nb.id.clone(),
+                }),
+            });
+        }
+        entries.push(menu_separator());
+        entries.push(menu_entry(
+            "New Notebook…",
+            Some(LucideIcon::FolderPlus),
+            MenuAction::NewSubNotebook(current),
+            false,
+        ));
+        self.open_menu(entries, position, window, cx);
+    }
+
     fn render_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.current_theme();
         let Some(dialog) = self.dialog.clone() else {
@@ -6845,9 +7921,10 @@ impl Render for InkwellShell {
             .size_full();
 
         if !self.distraction_free {
-            root = root
-                .child(self.render_sidebar(cx))
-                .child(self.render_list(window, cx));
+            if self.data.settings.sidebarVisible {
+                root = root.child(self.render_sidebar(cx));
+            }
+            root = root.child(self.render_list(window, cx));
         }
 
         let editor = self.render_editor(&blocks, cx);
@@ -6866,6 +7943,9 @@ impl Render for InkwellShell {
 
         if self.palette_open {
             root = root.child(self.render_palette(cx));
+        }
+        if self.menu.is_some() {
+            root = root.child(self.render_menu(cx));
         }
         if self.dialog.is_some() {
             root = root.child(self.render_dialog(window, cx));
