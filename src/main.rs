@@ -83,7 +83,7 @@ actions!(
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = inkwell, no_json)]
 pub struct RunShortcut {
-    pub id: ShortcutId,
+    id: ShortcutId,
 }
 
 // Window/app background (not part of the theme token set).
