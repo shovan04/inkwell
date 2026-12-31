@@ -134,8 +134,14 @@ Electron source is preserved in the git history (branch `main`).
 ```
 Cargo.toml                  Rust package manifest (gpui, gpui-platform, gpui-icons, serde)
 Cargo.lock                  lockfile
-src/main.rs                 GPUI app shell: three panes (sidebar, note list, editor),
-                            icons via gpui-icons (Lucide names)
+src/main.rs                 native entry point
+src/app/mod.rs              GPUI shell state and application startup
+src/app/sidebar.rs          workspace navigation and sidebar controls
+src/app/note_list.rs        note and template lists
+src/app/editor_view.rs      editor layout, toolbar, and mode controls
+src/app/markdown.rs         Markdown preview rendering
+src/app/settings.rs         preferences and theme settings
+src/app/                    shortcuts, dialogs, menus, overlays, and workspace actions
 src/data.rs                 data model + seed loading
 src/theme.rs                the 8 themes (shell tokens)
 src/persist.rs              data.json load/save (atomic write, backup on first save)

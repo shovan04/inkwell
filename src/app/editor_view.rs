@@ -1,0 +1,1112 @@
+use super::*;
+
+impl InkwellShell {
+    pub(super) fn render_empty_editor(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.current_theme();
+        let in_trash = self.view == View::Trash;
+        div()
+            .flex_1()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(6.))
+            .p(px(40.))
+            .child(
+                div()
+                    .size(px(72.))
+                    .mb(px(10.))
+                    .rounded(px(20.))
+                    .bg(theme.hover())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        lucide(LucideIcon::FileText)
+                            .size(px(34.))
+                            .text_color(theme.text_3()),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(17.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(theme.text())
+                    .child(if in_trash { "Nothing selected" } else { "No note open" }),
+            )
+            .child(
+                div()
+                    .max_w(px(380.))
+                    .text_center()
+                    .text_size(px(13.))
+                    .line_height(relative(1.6))
+                    .text_color(theme.text_2())
+                    .child(if in_trash {
+                        "Pick a note from Trash to read it, restore it, or delete it permanently."
+                    } else {
+                        "Create a new note, pick a template, or press the shortcut below to jump to any note with Telescope."
+                    }),
+            )
+            .child(
+                div()
+                    .mt(px(14.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .when(!in_trash, |el| {
+                        el.child(
+                            div()
+                                .id("empty-new-note")
+                                .h(px(32.))
+                                .px(px(13.))
+                                .rounded(px(7.))
+                                .bg(theme.accent())
+                                .text_color(theme.accent_contrast())
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .cursor_pointer()
+                                .child(icon_color(LucideIcon::SquarePen, 14., theme.accent_contrast()))
+                                .child("New Note")
+                                .child(
+                                    div()
+                                        .px(px(5.))
+                                        .py(px(1.))
+                                        .rounded(px(4.))
+                                        .bg(rgba(0x00000026))
+                                        .text_size(px(10.5))
+                                        .child("⌘N"),
+                                )
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.create_note(window, cx);
+                                })),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("empty-palette")
+                            .h(px(32.))
+                            .px(px(13.))
+                            .rounded(px(7.))
+                            .bg(theme.hover())
+                            .text_color(theme.text())
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .cursor_pointer()
+                            .child("Telescope")
+                            .child(
+                                div()
+                                    .px(px(5.))
+                                    .py(px(1.))
+                                    .rounded(px(4.))
+                                    .bg(theme.hover_strong())
+                                    .text_size(px(10.5))
+                                    .child("⌘K"),
+                            )
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_palette(&TogglePalette, window, cx);
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn render_trash_banner(&self, note: &Note, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let deleted = note
+            .deletedAt
+            .map(|ts| format!(" · deleted {}", format_datetime(ts)))
+            .unwrap_or_default();
+        let note_id = note.id.clone();
+        let note_id_restore = note.id.clone();
+        let note_id_confirm = note.id.clone();
+        let mut banner = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap(px(8.))
+            .pl(px(32.))
+            .pr(px(14.))
+            .py(px(7.))
+            .bg(theme.warning_soft())
+            .border_b_1()
+            .border_color(Theme::alpha(theme.warning, 0.24))
+            .text_size(px(12.))
+            .text_color(theme.text())
+            .child(
+                lucide(LucideIcon::TriangleAlert)
+                    .size(px(14.))
+                    .text_color(theme.warning()),
+            )
+            .child(format!(
+                "This note is in Trash{deleted}. Restore it to edit."
+            ))
+            .child(div().flex_1())
+            .child(
+                div()
+                    .id("banner-restore")
+                    .h(px(26.))
+                    .px(px(9.))
+                    .rounded(px(6.))
+                    .bg(theme.hover())
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .cursor_pointer()
+                    .child(icon_color(LucideIcon::RotateCcw, 13., theme.text()))
+                    .child("Restore")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.restore_note(&note_id, None, window, cx);
+                    })),
+            )
+            .child(
+                div()
+                    .id("banner-restore-to")
+                    .h(px(26.))
+                    .px(px(9.))
+                    .rounded(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.text_2())
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+                    .child(icon_color(LucideIcon::FolderInput, 13., theme.text_2()))
+                    .child("Restore to…")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_dialog(
+                            DialogState::MoveNotes {
+                                ids: vec![note_id_restore.clone()],
+                                mode: MoveMode::Restore,
+                            },
+                            window,
+                            cx,
+                        );
+                    })),
+            )
+            .child(
+                div()
+                    .id("banner-delete")
+                    .h(px(26.))
+                    .px(px(9.))
+                    .rounded(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.danger_text())
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme.danger_soft()))
+                    .child(icon_color(LucideIcon::Trash2, 13., theme.danger_text()))
+                    .child("Delete…")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_dialog(DialogState::DeleteForever { ids: vec![note_id_confirm.clone()] }, window, cx);
+                        cx.notify();
+                    })),
+            );
+        banner = banner.h(px(40.));
+        banner
+    }
+
+    pub(super) fn seg_button(
+        &self,
+        index: usize,
+        icon: LucideIcon,
+        mode: EditorMode,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let active = self.editor_mode == mode;
+        div()
+            .id(("seg-btn", index))
+            .w(px(28.))
+            .h(px(24.))
+            .rounded(px(5.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(if active {
+                theme.elevated()
+            } else {
+                rgba(0x00000000)
+            })
+            .cursor_pointer()
+            .hover(|s| s.bg(theme.hover()))
+            .child(icon_color(icon, 14., if active { theme.text() } else { theme.text_3() }))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.set_editor_mode(mode, window, cx);
+            }))
+    }
+
+    pub(super) fn toolbar_button(
+        &self,
+        id: (&'static str, usize),
+        icon: LucideIcon,
+        icon_size: f32,
+        theme: &Theme,
+        on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        div()
+            .id(id)
+            .w(px(27.))
+            .h(px(26.))
+            .rounded(px(5.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(theme.text_2())
+            .cursor_pointer()
+            .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+            .child(icon_color(icon, icon_size, theme.text_2()))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                on_click(this, window, cx);
+            }))
+    }
+
+    pub(super) fn render_format_toolbar(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let sep = || {
+            div()
+                .w(px(1.))
+                .h(px(16.))
+                .mx(px(4.))
+                .bg(theme.border_subtle())
+        };
+        let mut bar = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap_x(px(2.))
+            .gap_y(px(4.))
+            .pl(px(20.))
+            .pr(px(16.))
+            .pb(px(8.))
+            .child(
+                self.toolbar_button(
+                    ("tb-undo", 0),
+                    LucideIcon::Undo2,
+                    15.,
+                    theme,
+                    |this, window, cx| {
+                        this.body_editor.update(cx, |ed, cx| ed.undo_action(window, cx));
+                    },
+                    cx,
+                ),
+            )
+            .child(
+                self.toolbar_button(
+                    ("tb-redo", 1),
+                    LucideIcon::Redo2,
+                    15.,
+                    theme,
+                    |this, window, cx| {
+                        this.body_editor.update(cx, |ed, cx| ed.redo_action(window, cx));
+                    },
+                    cx,
+                ),
+            )
+            .child(sep())
+            .child(
+                self.toolbar_button(
+                    ("tb-bold", 2),
+                    LucideIcon::Bold,
+                    15.,
+                    theme,
+                    |this, window, cx| this.apply_format(FormatKind::Bold, window, cx),
+                    cx,
+                ),
+            )
+            .child(
+                self.toolbar_button(
+                    ("tb-italic", 3),
+                    LucideIcon::Italic,
+                    15.,
+                    theme,
+                    |this, window, cx| this.apply_format(FormatKind::Italic, window, cx),
+                    cx,
+                ),
+            )
+            .child(
+                self.toolbar_button(
+                    ("tb-strike", 4),
+                    LucideIcon::Strikethrough,
+                    15.,
+                    theme,
+                    |this, window, cx| this.apply_format(FormatKind::Strike, window, cx),
+                    cx,
+                ),
+            )
+            .child(
+                self.toolbar_button(
+                    ("tb-code", 5),
+                    LucideIcon::Code,
+                    15.,
+                    theme,
+                    |this, window, cx| this.apply_format(FormatKind::Code, window, cx),
+                    cx,
+                ),
+            )
+            .child(sep())
+            .child(
+                self.toolbar_button(
+                    ("tb-h1", 6),
+                    LucideIcon::Heading1,
+                    16.,
+                    theme,
+                    |this, window, cx| this.apply_format(FormatKind::H1, window, cx),
+                    cx,
+                ),
+            )
+            .child(
+                self.toolbar_button(
+                    ("tb-h2", 7),
+                    LucideIcon::Heading2,
+                    16.,
+                    theme,
+                    |this, window, cx| this.apply_format(FormatKind::H2, window, cx),
+                    cx,
+                ),
+            )
+            .child(
+                self.toolbar_button(
+                    ("tb-h3", 8),
+                    LucideIcon::Heading3,
+                    16.,
+                    theme,
+                    |this, window, cx| this.apply_format(FormatKind::H3, window, cx),
+                    cx,
+                ),
+            )
+            .child(sep())
+            .child(
+                self.toolbar_button(
+                    ("tb-ul", 9),
+                    LucideIcon::List,
+                    16.,
+                    theme,
+                    |this, window, cx| this.apply_format(FormatKind::Ul, window, cx),
+                    cx,
+                ),
+            )
+            .child(
+                self.toolbar_button(
+                    ("tb-ol", 10),
+                    LucideIcon::ListOrdered,
+                    16.,
+                    theme,
+                    |this, window, cx| this.apply_format(FormatKind::Ol, window, cx),
+                    cx,
+                ),
+            )
+            .child(
+                self.toolbar_button(
+                    ("tb-task", 11),
+                    LucideIcon::ListTodo,
+                    16.,
+                    theme,
+                    |this, window, cx| this.apply_format(FormatKind::Task, window, cx),
+                    cx,
+                ),
+            )
+            .child(sep())
+            .child(
+                self.toolbar_button(
+                    ("tb-quote", 12),
+                    LucideIcon::Quote,
+                    15.,
+                    theme,
+                    |this, window, cx| this.apply_format(FormatKind::Quote, window, cx),
+                    cx,
+                ),
+            )
+            .child(
+                self.toolbar_button(
+                    ("tb-codeblock", 13),
+                    LucideIcon::SquareCode,
+                    15.,
+                    theme,
+                    |this, window, cx| this.apply_format(FormatKind::CodeBlock, window, cx),
+                    cx,
+                ),
+            )
+            .child(
+                self.toolbar_button(
+                    ("tb-link", 14),
+                    LucideIcon::Link,
+                    15.,
+                    theme,
+                    |this, window, cx| this.open_link_picker(window, cx),
+                    cx,
+                ),
+            )
+            .child(
+                self.toolbar_button(
+                    ("tb-hr", 15),
+                    LucideIcon::Minus,
+                    16.,
+                    theme,
+                    |this, window, cx| this.apply_format(FormatKind::Hr, window, cx),
+                    cx,
+                ),
+            );
+        let _ = &mut bar;
+        bar
+    }
+
+    pub(super) fn apply_format(&mut self, kind: FormatKind, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = self.body_editor.read(cx).focus_handle_ref().clone();
+        self.body_editor.update(cx, |ed, cx| {
+            ed.apply_format(kind, window, cx);
+        });
+        window.focus(&focus, cx);
+    }
+
+    pub(super) fn render_editor(&self, blocks: &[Block], cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.current_theme();
+        let Some(note) = self.selected_note().cloned() else {
+            return div()
+                .flex_1()
+                .min_w(px(0.))
+                .h_full()
+                .bg(theme.editor())
+                .flex()
+                .flex_col()
+                .child(self.render_empty_editor(cx))
+                .into_any_element();
+        };
+        let note_id = note.id.clone();
+        let more_id = note_id.clone();
+        let book_menu_id = note_id.clone();
+        let status_menu_id = note_id.clone();
+        let read_only = note.deletedAt.is_some();
+        let show_toolbar = self.data.settings.showToolbar && !read_only && self.editor_mode != EditorMode::Preview;
+
+        let mut section = div()
+            .relative()
+            .flex_1()
+            .min_w(px(0.))
+            .h_full()
+            .bg(theme.editor())
+            .flex()
+            .flex_col();
+
+        if read_only {
+            section = section.child(self.render_trash_banner(&note, &theme, cx));
+        }
+
+        // Header: title row.
+        let mut title_row = div()
+            .flex_none()
+            .h(px(46.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .pl(px(32.))
+            .pr(px(14.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .h(px(32.))
+                    .child(self.title_editor.clone()),
+            );
+        if !read_only {
+            let pinned = note.pinned;
+            title_row = title_row.child(
+                div()
+                    .id("pin-btn")
+                    .size(px(28.))
+                    .rounded(px(6.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(if pinned {
+                        theme.accent_soft()
+                    } else {
+                        rgba(0x00000000)
+                    })
+                    .text_color(if pinned {
+                        theme.accent_text()
+                    } else {
+                        theme.text_2()
+                    })
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme.hover()))
+                    .child(icon_color(LucideIcon::Pin, 16., if pinned { theme.accent_text() } else { theme.text_2() }))
+                    .on_click(cx.listener(|this, _, _window, cx| {
+                        this.toggle_pin(cx);
+                    })),
+            );
+        }
+        let segmented = div()
+            .flex()
+            .items_center()
+            .gap(px(1.))
+            .h(px(28.))
+            .p(px(2.))
+            .rounded(px(7.))
+            .bg(theme.hover())
+            .child(self.seg_button(0, LucideIcon::SquarePen, EditorMode::Edit, &theme, cx))
+            .child(self.seg_button(1, LucideIcon::Columns2, EditorMode::Split, &theme, cx))
+            .child(self.seg_button(2, LucideIcon::Eye, EditorMode::Preview, &theme, cx));
+        title_row = title_row.child(segmented).child(
+            div()
+                .id("note-more-btn")
+                .size(px(28.))
+                .rounded(px(6.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(theme.text_2())
+                .cursor_pointer()
+                .hover(|s| s.bg(theme.hover()))
+                .child(icon_color(LucideIcon::Ellipsis, 17., theme.text_2()))
+                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    this.open_note_more_menu(&more_id, event.position(), window, cx);
+                })),
+        );
+        section = section.child(title_row);
+
+        // Meta row.
+        let book_label = notebook_path(&self.data, &note.bookId);
+        let book_icon = self
+            .data
+            .notebooks
+            .iter()
+            .find(|b| b.id == note.bookId)
+            .map(nb_icon)
+            .unwrap_or(LucideIcon::Inbox);
+        let status_dot = status_color(&theme, &note.status);
+        let mut meta_row = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap(px(3.))
+            .gap_y(px(4.))
+            .pl(px(26.))
+            .pr(px(14.))
+            .pb(px(6.))
+            .min_h(px(30.));
+        if read_only {
+            meta_row = meta_row.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .h(px(24.))
+                    .px(px(7.))
+                    .text_size(px(12.))
+                    .text_color(theme.text_2())
+                    .child(icon_color(book_icon, 14., theme.text_2()))
+                    .child(book_label),
+            );
+        } else {
+            meta_row = meta_row.child(
+                div()
+                    .id("meta-notebook")
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .h(px(24.))
+                    .px(px(7.))
+                    .rounded(px(6.))
+                    .text_size(px(12.))
+                    .text_color(theme.text_2())
+                    .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+                    .child(icon_color(book_icon, 14., theme.text_2()))
+                    .child(book_label)
+                    .child(lucide(LucideIcon::ChevronDown).size(px(12.)).text_color(theme.text_3()))
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        this.open_notebook_meta_menu(&book_menu_id, event.position(), window, cx);
+                    })),
+            );
+            meta_row = meta_row.child(
+                div()
+                    .id("meta-status")
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .h(px(24.))
+                    .px(px(7.))
+                    .rounded(px(6.))
+                    .text_size(px(12.))
+                    .text_color(theme.text_2())
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+                    .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(status_dot))
+                    .child(status_label(&note.status))
+                    .child(lucide(LucideIcon::ChevronDown).size(px(12.)).text_color(theme.text_3()))
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        this.open_status_menu(&status_menu_id, event.position(), window, cx);
+                    })),
+            );
+            meta_row = meta_row.child(self.render_tag_editor(&note, &theme, cx));
+        }
+        meta_row = meta_row.child(div().flex_1());
+        if read_only {
+            meta_row = meta_row.child(
+                div()
+                    .text_size(px(12.))
+                    .italic()
+                    .text_color(theme.text_3())
+                    .child("Read-only while in Trash"),
+            );
+        }
+        section = section.child(meta_row);
+
+        if show_toolbar {
+            section = section.child(self.render_format_toolbar(&theme, cx));
+        }
+
+        // Content: editor and/or preview.
+        let editor_col = || {
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .min_h(px(0.))
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .id("editor-scroll")
+                        .flex_1()
+                        .min_h(px(0.))
+                        .overflow_y_scroll()
+                        .pl(px(12.))
+                        .pr(px(26.))
+                        .pt(px(10.))
+                        .pb(px(80.))
+                        .child(self.body_editor.clone()),
+                )
+        };
+        let preview_blocks = blocks;
+        let interactive = !read_only;
+        let split = self.editor_mode == EditorMode::Split;
+        let mut preview_col = || {
+            let mut tasks = 0usize;
+            let children = self.render_blocks(
+                preview_blocks,
+                &theme,
+                theme.text(),
+                interactive,
+                false,
+                cx,
+                &mut tasks,
+            );
+            div().flex_1().min_w(px(0.)).min_h(px(0.)).overflow_hidden().bg(theme.editor()).child(
+                div().id("preview-scroll").size_full().overflow_y_scroll().child(
+                    div()
+                        .max_w(px(780.))
+                        .mx_auto()
+                        .w_full()
+                        .px(if split { px(24.) } else { px(36.) })
+                        .pt(px(18.))
+                        .pb(px(96.))
+                        .flex()
+                        .flex_col()
+                        .children(children),
+                ),
+            )
+        };
+
+        let content = div()
+            .flex_1()
+            .min_h(px(0.))
+            .min_w(px(0.))
+            .flex()
+            .overflow_hidden();
+        let content = match self.editor_mode {
+            EditorMode::Edit => content.child(editor_col()),
+            EditorMode::Split => content
+                .child(editor_col())
+                .child(
+                    div()
+                        .w(px(1.))
+                        .flex_shrink_0()
+                        .bg(theme.border_subtle()),
+                )
+                .child(preview_col()),
+            EditorMode::Preview => content.child(preview_col()),
+        };
+        section = section.child(content);
+
+        // Status bar.
+        let words = preview::strip_markdown(&note.body)
+            .split_whitespace()
+            .count();
+        let chars = note.body.chars().count();
+        let mode_label = match self.editor_mode {
+            EditorMode::Edit => "Markdown",
+            EditorMode::Split => "Side-by-side",
+            EditorMode::Preview => "Preview",
+        };
+        let mut status = div()
+            .flex_none()
+            .h(px(27.))
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .px(px(16.))
+            .border_t_1()
+            .border_color(theme.border_subtle())
+            .bg(theme.editor())
+            .text_size(px(11.))
+            .text_color(theme.text_3())
+            .overflow_hidden()
+            .child(format!(
+                "{mode_label}{}",
+                if read_only { " · read-only" } else { "" }
+            ));
+        if self.editor_mode != EditorMode::Preview {
+            let (line, col, selected) = self.body_editor.read(cx).cursor_info();
+            let mut cursor = format!("Ln {line}, Col {col}");
+            if selected > 0 {
+                cursor.push_str(&format!(" · {selected} selected"));
+            }
+            status = status.child(cursor);
+        }
+        let back_button = div()
+            .id(SharedString::from("editor-history-back"))
+            .size(px(22.))
+            .rounded(px(5.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(theme.text_3())
+            .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+            .child(icon_color(LucideIcon::ChevronLeft, 14., theme.text_3()))
+            .on_click(cx.listener(|this, _event, window, cx| {
+                this.navigate_history(false, window, cx);
+            }));
+        let forward_button = div()
+            .id(SharedString::from("editor-history-forward"))
+            .size(px(22.))
+            .rounded(px(5.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(theme.text_3())
+            .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+            .child(icon_color(LucideIcon::ChevronRight, 14., theme.text_3()))
+            .on_click(cx.listener(|this, _event, window, cx| {
+                this.navigate_history(true, window, cx);
+            }));
+        status = status
+            .child(back_button)
+            .child(forward_button)
+            .child(div().flex_1())
+            .child(format!("{words} {}", if words == 1 { "word" } else { "words" }))
+            .child(format!("{chars} chars"));
+        section = section.child(status);
+
+        section.into_any_element()
+    }
+
+    pub(super) fn render_tag_editor(
+        &self,
+        note: &Note,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let note_id = note.id.clone();
+        let attached: Vec<data::Tag> = note
+            .tags
+            .iter()
+            .filter_map(|id| self.data.tags.iter().find(|t| &t.id == id).cloned())
+            .collect();
+        let mut row = div()
+            .relative()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap(px(3.));
+        for tag in &attached {
+            let color = parse_hex_color(&tag.color).unwrap_or(theme.accent());
+            let tag_id = tag.id.clone();
+            let name = tag.name.clone();
+            let remove_note = note_id.clone();
+            row = row.child(
+                div()
+                    .h(px(22.))
+                    .pl(px(8.))
+                    .pr(px(3.))
+                    .rounded(px(6.))
+                    .bg(color)
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgba(0xFFFFFFFF))
+                    .child(name)
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("tag-remove-{}", tag.id)))
+                            .size(px(15.))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgba(0x00000044)))
+                            .child(lucide(LucideIcon::X).size(px(11.)).text_color(rgba(0xFFFFFFCC)))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.remove_tag_from_note(&remove_note, &tag_id, window, cx);
+                            })),
+                    ),
+            );
+        }
+        row = row.child(
+            div()
+                .id("meta-add-tag")
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .h(px(24.))
+                .px(px(7.))
+                .rounded(px(6.))
+                .text_size(px(12.))
+                .text_color(theme.text_2())
+                .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+                .child(icon_color(LucideIcon::Plus, 13., theme.text_2()))
+                .when(note.tags.is_empty(), |el| el.child("Tag"))
+                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    this.open_tag_popover_at(event.position(), window, cx);
+                })),
+        );
+        let mut editor = div().relative().child(row);
+        if self.tag_popover_open && self.selected_note_id.as_deref() == Some(note.id.as_str()) {
+            let pos = self.tag_popover_pos;
+            let popover = self.render_tag_popover(theme, cx);
+            editor = editor.child(
+                deferred(anchored()
+                    .position(pos)
+                    .offset(point(px(0.), px(8.)))
+                    .child(popover))
+                .with_priority(1),
+            );
+        }
+        editor.into_any_element()
+    }
+
+    pub(super) fn render_tag_popover(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let tags = self.tag_popover_tags();
+        let can_create = self.tag_popover_can_create();
+        let active = self.tag_popover_active.min(tags.len().saturating_sub(1));
+        let mut popover = div()
+            .id("tag-popover")
+            .track_focus(&self.tag_popover_focus)
+            .on_key_down(cx.listener(Self::tag_popover_key_down))
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_tag_popover(cx)))
+            .flex()
+            .flex_col()
+            .gap(px(1.))
+            .w(px(264.))
+            .p(px(6.))
+            .rounded(px(10.))
+            .bg(theme.elevated())
+            .border_1()
+            .border_color(theme.border_strong())
+            .shadow_lg()
+            .occlude();
+        popover = popover.child(
+            div()
+                .id("tag-popover-input")
+                .track_focus(&self.tag_popover_focus)
+                .flex()
+                .items_center()
+                .h(px(30.))
+                .px(px(8.))
+                .rounded(px(6.))
+                .bg(theme.input())
+                .border_1()
+                .border_color(theme.border_subtle())
+                .text_size(px(12.5))
+                .text_color(if self.tag_popover_query.is_empty() {
+                    theme.text_3()
+                } else {
+                    theme.text()
+                })
+                .child(if self.tag_popover_query.is_empty() {
+                    "Find or create a tag…".to_string()
+                } else {
+                    self.tag_popover_query.clone()
+                }),
+        );
+        if tags.is_empty() && !can_create {
+            popover = popover.child(
+                div()
+                    .px(px(8.))
+                    .py(px(8.))
+                    .text_size(px(12.))
+                    .text_color(theme.text_3())
+                    .child(if self.tag_popover_query.trim().is_empty() {
+                        "No more tags — type to create one".to_string()
+                    } else {
+                        "Tag already added".to_string()
+                    }),
+            );
+        }
+        for (i, tag) in tags.iter().enumerate() {
+            let selected = i == active;
+            let id = tag.id.clone();
+            popover = popover.child(
+                div()
+                    .id(SharedString::from(format!("tag-popover-item-{i}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .px(px(8.))
+                    .py(px(5.))
+                    .rounded(px(6.))
+                    .bg(if selected {
+                        theme.accent_soft()
+                    } else {
+                        rgba(0x00000000)
+                    })
+                    .text_size(px(12.5))
+                    .text_color(theme.text())
+                    .child(
+                        div()
+                            .w(px(9.))
+                            .h(px(9.))
+                            .rounded_full()
+                            .bg(parse_hex_color(&tag.color).unwrap_or(theme.accent())),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .text_ellipsis()
+                            .child(tag.name.clone()),
+                    )
+                    .child(if selected {
+                        lucide(LucideIcon::Check)
+                            .size(px(13.))
+                            .text_color(theme.accent_text())
+                            .into_any_element()
+                    } else {
+                        div().into_any_element()
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let note_id = this.selected_note_id.clone().unwrap_or_default();
+                        this.add_tag_to_note(&note_id, &id);
+                        this.close_tag_popover(cx);
+                        let focus = this.body_editor.read(cx).focus_handle_ref().clone();
+                        window.focus(&focus, cx);
+                    })),
+            );
+        }
+        if can_create {
+            let query = clean_tag_name(&self.tag_popover_query);
+            let index = tags.len();
+            popover = popover.child(
+                div()
+                    .id(SharedString::from(format!("tag-popover-create-{index}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .px(px(8.))
+                    .py(px(5.))
+                    .rounded(px(6.))
+                    .bg(if index == active {
+                        theme.accent_soft()
+                    } else {
+                        rgba(0x00000000)
+                    })
+                    .text_size(px(12.5))
+                    .text_color(theme.text())
+                    .child(
+                        lucide(LucideIcon::Plus)
+                            .size(px(13.))
+                            .text_color(theme.accent_text()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .text_ellipsis()
+                            .child(format!("Create “{query}”")),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.commit_tag_popover(window, cx);
+                    })),
+            );
+            popover = popover.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(5.))
+                    .px(px(4.))
+                    .py(px(3.))
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(theme.text_3())
+                            .child("Create with color"),
+                    ),
+            );
+            for (_, value) in TAG_COLORS {
+                let color = value.to_string();
+                let name = query.clone();
+                popover = popover.child(
+                    div()
+                        .id(SharedString::from(format!("tag-popover-swatch-{color}")))
+                        .size(px(18.))
+                        .rounded_full()
+                        .bg(parse_hex_color(&color).unwrap_or(theme.accent()))
+                        .border_1()
+                        .border_color(theme.border_subtle())
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme.hover_strong()))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.commit_tag_popover_color(&name, &color, window, cx);
+                        })),
+                );
+            }
+        }
+        popover = popover.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .px(px(4.))
+                .py(px(4.))
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(theme.text_3())
+                        .child("↵ add · esc close"),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.accent_text())
+                        .id("tag-popover-manage")
+                        .cursor_pointer()
+                        .hover(|s| s.underline())
+                        .child("Manage tags…")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.close_tag_popover(cx);
+                            this.open_dialog(DialogState::NewTag, window, cx);
+                        })),
+                ),
+        );
+        popover.into_any_element()
+    }
+}

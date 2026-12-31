@@ -640,7 +640,7 @@ pub fn list_all_templates(notes: &[crate::data::Note], tags: &[crate::data::Tag]
 
 fn format_date(ts: i64) -> String {
     let days = ts.div_euclid(86_400_000);
-    let (y, m, d) = crate::civil_from_days(days);
+    let (y, m, d) = crate::data::civil_from_days(days);
     format!("{y:04}-{m:02}-{d:02}")
 }
 
