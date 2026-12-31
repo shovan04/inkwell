@@ -71,6 +71,8 @@ pub struct Settings {
     pub collapsedBooks: std::collections::HashMap<String, bool>,
     pub sortOrder: String,
     pub sidebarVisible: bool,
+    #[serde(default)]
+    pub workspaceId: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

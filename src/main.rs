@@ -969,7 +969,6 @@ struct InkwellShell {
     template_picker_focus: FocusHandle,
     template_picker_query: String,
     template_picker_target: Option<String>,
-    workspace_id: Option<String>,
     link_picker_open: bool,
     link_picker_query: String,
     link_picker_active: usize,
@@ -1091,7 +1090,7 @@ fn collect_markdown_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBu
 
 
 impl InkwellShell {
-    fn new(data: PersistedData, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(mut data: PersistedData, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let root_focus = cx.focus_handle();
         let palette_focus = cx.focus_handle();
         let search_focus = cx.focus_handle();
@@ -1104,20 +1103,51 @@ impl InkwellShell {
         let theme = theme::find(&data.settings.themeId)
             .or_else(|| theme::find("midnight"))
             .unwrap();
-        let selected_note_id = data
-            .notes
-            .iter()
-            .find(|n| {
-                n.id == data.settings.lastNoteId
-                    && n.deletedAt.is_none()
-                    && !n.isTemplate
-            })
-            .or_else(|| {
-                data.notes
-                    .iter()
-                    .find(|n| n.deletedAt.is_none() && !n.isTemplate)
-            })
-            .map(|n| n.id.clone());
+        let mut workspace_id = data.settings.workspaceId.clone();
+        if let Some(workspace) = workspace_id.clone()
+            && !data.notebooks.iter().any(|b| b.id.as_str() == workspace.as_str())
+        {
+            workspace_id = None;
+            data.settings.workspaceId = None;
+        }
+        let tree_ids: Option<HashSet<String>> =
+            workspace_id.as_ref().map(|w| search::notebook_tree_ids(&data.notebooks, w));
+        let mut initial_view = View::All;
+        let mut initial_search_global = true;
+        if tree_ids.is_some() {
+            initial_view = View::Notebook(workspace_id.clone().unwrap_or_default());
+            initial_search_global = false;
+        }
+        let selected_note_id = if let Some(tree) = &tree_ids {
+            data.notes
+                .iter()
+                .find(|n| {
+                    n.id == data.settings.lastNoteId
+                        && tree.contains(&n.bookId)
+                        && n.deletedAt.is_none()
+                        && !n.isTemplate
+                })
+                .or_else(|| {
+                    data.notes
+                        .iter()
+                        .find(|n| tree.contains(&n.bookId) && n.deletedAt.is_none() && !n.isTemplate)
+                })
+                .map(|n| n.id.clone())
+        } else {
+            data.notes
+                .iter()
+                .find(|n| {
+                    n.id == data.settings.lastNoteId
+                        && n.deletedAt.is_none()
+                        && !n.isTemplate
+                })
+                .or_else(|| {
+                    data.notes
+                        .iter()
+                        .find(|n| n.deletedAt.is_none() && !n.isTemplate)
+                })
+                .map(|n| n.id.clone())
+        };
         let selected_ids: Vec<String> = selected_note_id.iter().cloned().collect();
         let (title, body, read_only) = selected_note_id
             .as_ref()
@@ -1148,11 +1178,11 @@ impl InkwellShell {
 
         Self {
             data,
-            view: View::All,
+            view: initial_view,
             selected_note_id,
             selected_ids,
             search: String::new(),
-            search_global: true,
+            search_global: initial_search_global,
             editor_mode,
             distraction_free: false,
             title_editor,
@@ -1184,7 +1214,6 @@ impl InkwellShell {
             template_picker_focus,
             template_picker_query: String::new(),
             template_picker_target: None,
-            workspace_id: None,
             link_picker_open: false,
             link_picker_query: String::new(),
             link_picker_active: 0,
@@ -2206,10 +2235,11 @@ impl InkwellShell {
     }
 
     fn set_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(workspace) = self.workspace_id.clone() {
+        if let Some(workspace) = self.data.settings.workspaceId.clone() {
             let in_tree = matches!(&view, View::Notebook(id) if self.notebook_in_tree(&workspace, id));
             if !in_tree {
-                self.workspace_id = None;
+                self.data.settings.workspaceId = None;
+                self.persist();
             }
         }
         self.view = view;
@@ -2700,7 +2730,7 @@ impl InkwellShell {
         if !self.data.notebooks.iter().any(|b| b.id == notebook_id) {
             return;
         }
-        self.workspace_id = Some(notebook_id.clone());
+        self.data.settings.workspaceId = Some(notebook_id.clone());
         self.view = View::Notebook(notebook_id.clone());
         self.search.clear();
         self.search_global = false;
@@ -2721,7 +2751,7 @@ impl InkwellShell {
     }
 
     fn exit_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.workspace_id = None;
+        self.data.settings.workspaceId = None;
         self.set_view(View::All, window, cx);
         self.persist();
     }
@@ -2862,7 +2892,9 @@ impl InkwellShell {
             .border_color(theme.border_subtle())
             .child(
                 match self
-                    .workspace_id
+                    .data
+                    .settings
+                    .workspaceId
                     .as_ref()
                     .and_then(|id| self.data.notebooks.iter().find(|b| &b.id == id))
                 {
@@ -8441,13 +8473,13 @@ impl InkwellShell {
                 false,
             ),
             menu_entry(
-                if self.workspace_id.as_deref() == Some(notebook_id) {
+                if self.data.settings.workspaceId.as_deref() == Some(notebook_id) {
                     "Exit Workspace"
                 } else {
                     "Open as Workspace"
                 },
                 Some(LucideIcon::BookOpen),
-                if self.workspace_id.as_deref() == Some(notebook_id) {
+                if self.data.settings.workspaceId.as_deref() == Some(notebook_id) {
                     MenuAction::ExitWorkspace
                 } else {
                     MenuAction::OpenWorkspace(notebook_id.to_string())
