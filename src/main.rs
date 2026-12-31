@@ -28,6 +28,47 @@ use highlight::Span as HighlightSpan;
 use preview::{Block, Inline};
 use theme::Theme;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShortcutId {
+    NewNote,
+    NewNotebook,
+    Palette,
+    TemplatePicker,
+    Settings,
+    ToggleSidebar,
+    DistractionFree,
+    ToggleAppearance,
+    AllNotes,
+    TemplatesView,
+    TrashView,
+    SearchFocus,
+    SearchGlobal,
+    TogglePreview,
+    Split,
+    Save,
+    CopyLink,
+    Bold,
+    Italic,
+    Strike,
+    Code,
+    CodeBlock,
+    Link,
+    H1,
+    H2,
+    H3,
+    H4,
+    Ul,
+    Ol,
+    Task,
+    Quote,
+    Pin,
+    Duplicate,
+    Trash,
+    SelectAll,
+    Back,
+    Forward,
+}
+
 actions!(
     inkwell,
     [
@@ -38,6 +79,12 @@ actions!(
         OpenSettings
     ]
 );
+
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = inkwell, no_json)]
+pub struct RunShortcut {
+    pub id: ShortcutId,
+}
 
 // Window/app background (not part of the theme token set).
 fn bg_app() -> Rgba {
@@ -826,6 +873,8 @@ struct InkwellShell {
     template_picker_open: bool,
     template_picker_active: usize,
     template_picker_focus: FocusHandle,
+    history_past: Vec<String>,
+    history_future: Vec<String>,
     editor_mode: EditorMode,
     distraction_free: bool,
     title_editor: Entity<TextEditor>,
@@ -931,6 +980,8 @@ impl InkwellShell {
             template_picker_open: false,
             template_picker_active: 0,
             template_picker_focus,
+            history_past: Vec::new(),
+            history_future: Vec::new(),
             palette_open: false,
             palette_query: String::new(),
             palette_selected: 0,
@@ -1029,8 +1080,72 @@ impl InkwellShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let old = self.selected_note_id.clone();
+        if let (Some(old_id), Some(new_id)) = (old.clone(), id.clone())
+            && old_id != new_id
+            && self.data.notes.iter().any(|n| n.id == old_id)
+            && self.data.notes.iter().any(|n| n.id == new_id)
+        {
+            self.history_past.push(old_id);
+            if self.history_past.len() > 50 {
+                self.history_past.remove(0);
+            }
+            self.history_future.clear();
+        }
         self.selected_ids = id.iter().cloned().collect();
         self.load_note(id, window, cx);
+    }
+
+    fn select_all_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self.visible_notes().iter().map(|n| n.id.clone()).collect();
+        if ids.is_empty() {
+            return;
+        }
+        let keep = self
+            .selected_note_id
+            .clone()
+            .filter(|id| ids.iter().any(|x| x == id))
+            .unwrap_or_else(|| ids[0].clone());
+        let already = self.selected_note_id.as_deref() == Some(keep.as_str());
+        self.selected_ids = ids;
+        self.selected_note_id = Some(keep.clone());
+        if already {
+            self.persist();
+            cx.notify();
+        } else {
+            self.load_note(Some(keep), window, cx);
+        }
+    }
+
+    fn navigate_history(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let id = if forward {
+            self.history_future.pop()
+        } else {
+            self.history_past.pop()
+        };
+        let Some(id) = id else {
+            return;
+        };
+        if let Some(current) = self.selected_note_id.clone() {
+            if forward {
+                self.history_past.push(current);
+            } else {
+                self.history_future.push(current);
+            }
+        }
+        let Some(note) = self.data.notes.iter().find(|n| n.id == id).cloned() else {
+            return;
+        };
+        self.view = if note.isTemplate {
+            View::Templates
+        } else if note.deletedAt.is_some() {
+            View::Trash
+        } else {
+            View::Notebook(note.bookId.clone())
+        };
+        self.search.clear();
+        self.search_global = matches!(self.view, View::All);
+        self.load_note(Some(id), window, cx);
     }
 
     /// Load a note into the editor without changing the multi-selection.
@@ -8279,6 +8394,196 @@ impl InkwellShell {
             )
     }
 
+    fn run_shortcut(
+        &mut self,
+        id: ShortcutId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.palette_open {
+            if id == ShortcutId::Palette {
+                self.toggle_palette(&TogglePalette, window, cx);
+            }
+            return;
+        }
+        if self.dialog.is_some()
+            || self.menu.is_some()
+            || self.settings_open
+            || self.template_picker_open
+        {
+            return;
+        }
+        let in_body = self.body_editor.read(cx).focus_handle_ref().is_focused(window);
+        let in_title = self.title_editor.read(cx).focus_handle_ref().is_focused(window);
+        let text_focused = in_body
+            || in_title
+            || self.search_focus.is_focused(window)
+            || self.dialog_focus.is_focused(window)
+            || self.tag_popover_focus.is_focused(window)
+            || self.palette_focus.is_focused(window)
+            || self.menu_focus.is_focused(window);
+        let editor_focused = in_body;
+        let not_editable = !text_focused;
+        match id {
+            ShortcutId::NewNote => self.create_note(window, cx),
+            ShortcutId::NewNotebook => {
+                self.open_dialog(DialogState::NewNotebook { parent_id: None }, window, cx);
+            }
+            ShortcutId::Palette => self.toggle_palette(&TogglePalette, window, cx),
+            ShortcutId::TemplatePicker => self.open_template_picker(window, cx),
+            ShortcutId::Settings => self.open_settings(window, cx),
+            ShortcutId::ToggleSidebar => {
+                self.data.settings.sidebarVisible = !self.data.settings.sidebarVisible;
+                self.persist();
+                if !self.data.settings.sidebarVisible {
+                    let focus = self.body_editor.read(cx).focus_handle_ref().clone();
+                    window.focus(&focus, cx);
+                }
+                cx.notify();
+            }
+            ShortcutId::DistractionFree => {
+                self.toggle_distraction_free(&ToggleDistractionFree, window, cx)
+            }
+            ShortcutId::ToggleAppearance => self.toggle_appearance(window, cx),
+            ShortcutId::AllNotes => self.set_view(View::All, window, cx),
+            ShortcutId::TemplatesView => self.set_view(View::Templates, window, cx),
+            ShortcutId::TrashView => self.set_view(View::Trash, window, cx),
+            ShortcutId::SearchFocus => {
+                window.focus(&self.search_focus, cx);
+                cx.notify();
+            }
+            ShortcutId::SearchGlobal => {
+                self.search_global = !self.search_global;
+                cx.notify();
+            }
+            ShortcutId::TogglePreview => self.set_editor_mode(EditorMode::Preview, window, cx),
+            ShortcutId::Split => self.set_editor_mode(EditorMode::Split, window, cx),
+            ShortcutId::Save => {
+                self.persist();
+                self.push_toast("Workspace saved", ToastKind::Success, cx);
+            }
+            ShortcutId::CopyLink => {
+                if let Some(note) = self.selected_note().cloned() {
+                    let link = format!(
+                        "[{}](inkwell://note/{})",
+                        if note.title.trim().is_empty() {
+                            "Untitled"
+                        } else {
+                            note.title.trim()
+                        },
+                        note.id
+                    );
+                    cx.write_to_clipboard(ClipboardItem::new_string(link));
+                    self.push_toast("Note link copied", ToastKind::Success, cx);
+                }
+            }
+            ShortcutId::Bold => {
+                if editor_focused {
+                    self.apply_format(FormatKind::Bold, window, cx);
+                }
+            }
+            ShortcutId::Italic => {
+                if editor_focused {
+                    self.apply_format(FormatKind::Italic, window, cx);
+                }
+            }
+            ShortcutId::Strike => {
+                if editor_focused {
+                    self.apply_format(FormatKind::Strike, window, cx);
+                }
+            }
+            ShortcutId::Code => {
+                if editor_focused {
+                    self.apply_format(FormatKind::Code, window, cx);
+                }
+            }
+            ShortcutId::CodeBlock => {
+                if editor_focused {
+                    self.apply_format(FormatKind::CodeBlock, window, cx);
+                }
+            }
+            ShortcutId::Link => {
+                if editor_focused {
+                    self.apply_format(FormatKind::Link, window, cx);
+                }
+            }
+            ShortcutId::H1 => {
+                if editor_focused {
+                    self.apply_format(FormatKind::H1, window, cx);
+                }
+            }
+            ShortcutId::H2 => {
+                if editor_focused {
+                    self.apply_format(FormatKind::H2, window, cx);
+                }
+            }
+            ShortcutId::H3 => {
+                if editor_focused {
+                    self.apply_format(FormatKind::H3, window, cx);
+                }
+            }
+            ShortcutId::H4 => {
+                if editor_focused {
+                    self.apply_format(FormatKind::H4, window, cx);
+                }
+            }
+            ShortcutId::Ul => {
+                if editor_focused {
+                    self.apply_format(FormatKind::Ul, window, cx);
+                }
+            }
+            ShortcutId::Ol => {
+                if editor_focused {
+                    self.apply_format(FormatKind::Ol, window, cx);
+                }
+            }
+            ShortcutId::Task => {
+                if editor_focused {
+                    self.apply_format(FormatKind::Task, window, cx);
+                }
+            }
+            ShortcutId::Quote => {
+                if editor_focused {
+                    self.apply_format(FormatKind::Quote, window, cx);
+                }
+            }
+            ShortcutId::Pin => {
+                if not_editable {
+                    if let Some(note) = self.selected_note().cloned()
+                        && note.deletedAt.is_none()
+                    {
+                        self.toggle_pin(cx);
+                    }
+                }
+            }
+            ShortcutId::Duplicate => {
+                if not_editable && self.selected_note().is_some() {
+                    self.duplicate_note(window, cx);
+                }
+            }
+            ShortcutId::Trash => {
+                if not_editable {
+                    self.trash_selected(window, cx);
+                }
+            }
+            ShortcutId::SelectAll => {
+                if not_editable {
+                    self.select_all_visible(window, cx);
+                }
+            }
+            ShortcutId::Back => {
+                if not_editable {
+                    self.navigate_history(false, window, cx);
+                }
+            }
+            ShortcutId::Forward => {
+                if not_editable {
+                    self.navigate_history(true, window, cx);
+                }
+            }
+        }
+    }
+
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings_open = true;
         window.focus(&self.settings_focus, cx);
@@ -9649,21 +9954,99 @@ impl InkwellShell {
     }
 }
 
+macro_rules! bind_mod {
+    ($cx:expr, $id:expr, $key:literal) => {
+        if cfg!(target_os = "macos") {
+            bind_run($cx, $id, concat!("cmd-", $key));
+        } else {
+            bind_run($cx, $id, concat!("ctrl-", $key));
+        }
+    };
+    ($cx:expr, $id:expr, $key:literal, shift) => {
+        if cfg!(target_os = "macos") {
+            bind_run($cx, $id, concat!("cmd-shift-", $key));
+        } else {
+            bind_run($cx, $id, concat!("ctrl-shift-", $key));
+        }
+    };
+    ($cx:expr, $id:expr, $key:literal, alt) => {
+        if cfg!(target_os = "macos") {
+            bind_run($cx, $id, concat!("cmd-alt-", $key));
+        } else {
+            bind_run($cx, $id, concat!("ctrl-alt-", $key));
+        }
+    };
+    ($cx:expr, $id:expr, $key:literal, shift, alt) => {
+        if cfg!(target_os = "macos") {
+            bind_run($cx, $id, concat!("cmd-shift-alt-", $key));
+        } else {
+            bind_run($cx, $id, concat!("ctrl-shift-alt-", $key));
+        }
+    };
+}
+
+fn bind_run(cx: &mut App, id: ShortcutId, keystroke: &'static str) {
+    cx.bind_keys([KeyBinding::new(keystroke, RunShortcut { id }, None)]);
+}
+
+fn bind_shortcuts(cx: &mut App) {
+    bind_mod!(cx, ShortcutId::NewNote, "n");
+    bind_mod!(cx, ShortcutId::NewNotebook, "n", shift);
+    bind_mod!(cx, ShortcutId::Palette, "k");
+    bind_mod!(cx, ShortcutId::TemplatePicker, "t");
+    bind_mod!(cx, ShortcutId::Settings, "comma");
+    bind_mod!(cx, ShortcutId::ToggleSidebar, "/");
+    bind_mod!(cx, ShortcutId::DistractionFree, "d", shift);
+    bind_mod!(cx, ShortcutId::ToggleAppearance, "t", alt);
+    bind_mod!(cx, ShortcutId::AllNotes, "1");
+    bind_mod!(cx, ShortcutId::TemplatesView, "2");
+    bind_mod!(cx, ShortcutId::TrashView, "3");
+    bind_mod!(cx, ShortcutId::SearchFocus, "f", shift);
+    bind_mod!(cx, ShortcutId::SearchGlobal, "f", shift, alt);
+    bind_mod!(cx, ShortcutId::TogglePreview, "e");
+    bind_mod!(cx, ShortcutId::Split, "p");
+    bind_mod!(cx, ShortcutId::Save, "s");
+    bind_mod!(cx, ShortcutId::CopyLink, "l", alt);
+    // Editor formatting (active while the body editor has focus).
+    bind_mod!(cx, ShortcutId::Bold, "b");
+    bind_mod!(cx, ShortcutId::Italic, "i");
+    bind_mod!(cx, ShortcutId::Strike, "x", shift);
+    bind_mod!(cx, ShortcutId::Code, "c", shift);
+    bind_mod!(cx, ShortcutId::CodeBlock, "c", alt);
+    bind_mod!(cx, ShortcutId::Link, "k", shift);
+    bind_mod!(cx, ShortcutId::H1, "1", alt);
+    bind_mod!(cx, ShortcutId::H2, "2", alt);
+    bind_mod!(cx, ShortcutId::H3, "3", alt);
+    bind_mod!(cx, ShortcutId::H4, "4", alt);
+    bind_mod!(cx, ShortcutId::Ul, "8", shift);
+    bind_mod!(cx, ShortcutId::Ol, "7", shift);
+    bind_mod!(cx, ShortcutId::Task, "9", shift);
+    bind_mod!(cx, ShortcutId::Quote, "period", shift);
+    // Note list / browsing (only when not editing).
+    bind_mod!(cx, ShortcutId::Pin, "p", shift);
+    bind_mod!(cx, ShortcutId::Duplicate, "d");
+    bind_mod!(cx, ShortcutId::Trash, "backspace");
+    bind_mod!(cx, ShortcutId::SelectAll, "a");
+    if cfg!(target_os = "macos") {
+        bind_run(cx, ShortcutId::Back, "cmd-left");
+        bind_run(cx, ShortcutId::Forward, "cmd-right");
+    } else {
+        bind_run(cx, ShortcutId::Back, "alt-left");
+        bind_run(cx, ShortcutId::Forward, "alt-right");
+    }
+}
+
 fn run() {
     application()
         .with_assets(LucideAssetSource)
         .run(|cx: &mut App| {
             editor::bind_keys(cx);
             cx.bind_keys([
-                KeyBinding::new("cmd-k", TogglePalette, None),
-                KeyBinding::new("ctrl-k", TogglePalette, None),
                 KeyBinding::new("escape", DismissPalette, None),
-                KeyBinding::new("cmd-n", NewNote, None),
-                KeyBinding::new("cmd-shift-f", ToggleDistractionFree, None),
-                KeyBinding::new("ctrl-shift-f", ToggleDistractionFree, None),
                 KeyBinding::new("cmd-comma", OpenSettings, None),
                 KeyBinding::new("ctrl-comma", OpenSettings, None),
             ]);
+            bind_shortcuts(cx);
             let bounds = Bounds::centered(None, size(px(1360.), px(880.)), cx);
             cx.open_window(
                 WindowOptions {
