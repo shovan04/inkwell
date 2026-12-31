@@ -821,6 +821,10 @@ fn filtered_items(data: &PersistedData, query: &str) -> Vec<PaletteItem> {
         (Some('t'), rest)
     } else if let Some(rest) = query.strip_prefix("n ") {
         (Some('n'), rest)
+    } else if let Some(rest) = query.strip_prefix("> ") {
+        (Some('>'), rest)
+    } else if let Some(rest) = query.strip_prefix("# ") {
+        (Some('#'), rest)
     } else {
         (None, query)
     };
@@ -829,7 +833,8 @@ fn filtered_items(data: &PersistedData, query: &str) -> Vec<PaletteItem> {
         .filter(|it| match prefix {
             Some('b') => it.hint == "notebook",
             Some('t') => it.hint == "tag",
-            Some('n') => it.hint == "note",
+            Some('n') | Some('#') => it.hint == "note",
+            Some('>') => it.hint == "view",
             _ => true,
         })
         .filter(|it| fuzzy_match(term, &it.label))
@@ -2226,7 +2231,13 @@ impl InkwellShell {
         let ks = &event.keystroke;
         match ks.key.as_str() {
             "escape" => {
-                self.close_palette(window, cx);
+                if self.palette_query.is_empty() {
+                    self.close_palette(window, cx);
+                } else {
+                    self.palette_query.clear();
+                    self.palette_selected = 0;
+                    cx.notify();
+                }
             }
             "enter" => {
                 self.activate_item(self.palette_selected, window, cx);
@@ -11509,7 +11520,6 @@ fn run() {
         .run(|cx: &mut App| {
             editor::bind_keys(cx);
             cx.bind_keys([
-                KeyBinding::new("escape", DismissPalette, None),
                 KeyBinding::new("cmd-comma", OpenSettings, None),
                 KeyBinding::new("ctrl-comma", OpenSettings, None),
             ]);
@@ -11518,6 +11528,7 @@ fn run() {
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_min_size: Some(size(px(1000.), px(640.))),
                     ..Default::default()
                 },
                 |window, cx| {
