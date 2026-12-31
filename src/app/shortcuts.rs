@@ -44,8 +44,7 @@ impl InkwellShell {
                 self.data.settings.sidebarVisible = !self.data.settings.sidebarVisible;
                 self.persist();
                 if !self.data.settings.sidebarVisible {
-                    let focus = self.body_editor.read(cx).focus_handle_ref().clone();
-                    window.focus(&focus, cx);
+                    window.focus(&self.root_focus, cx);
                 }
                 cx.notify();
             }

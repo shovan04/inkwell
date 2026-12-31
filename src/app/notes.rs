@@ -181,8 +181,10 @@ impl InkwellShell {
         });
         self.preview_cache = None;
         self.persist();
-        if id.is_some() && !read_only {
+        if id.is_some() && !read_only && self.editor_mode != EditorMode::Preview {
             window.focus(&body_focus, cx);
+        } else {
+            window.focus(&self.root_focus, cx);
         }
         cx.notify();
     }
@@ -730,9 +732,13 @@ impl InkwellShell {
         self.editor_mode = mode;
         self.data.settings.editorMode = mode.as_str().to_string();
         self.persist();
-        if mode != EditorMode::Preview {
+        if mode != EditorMode::Preview
+            && self.selected_note().is_some_and(|note| note.deletedAt.is_none())
+        {
             let focus = self.body_editor.read(cx).focus_handle_ref().clone();
             window.focus(&focus, cx);
+        } else {
+            window.focus(&self.root_focus, cx);
         }
         cx.notify();
     }

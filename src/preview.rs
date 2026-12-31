@@ -274,9 +274,7 @@ fn parse_inlines(events: &[Event], pos: &mut usize) -> Vec<Inline> {
                 link = Some(dest_url.to_string());
                 *pos += 1;
             }
-            Event::Start(_) => {
-                skip_tag(events, pos);
-            }
+            Event::Start(_) | Event::Rule => break,
             Event::Text(text) => {
                 push_inline(
                     &mut out,
@@ -373,7 +371,7 @@ fn parse_inlines(events: &[Event], pos: &mut usize) -> Vec<Inline> {
                 );
                 *pos += 1;
             }
-            Event::TaskListMarker(_) | Event::Rule => {
+            Event::TaskListMarker(_) => {
                 *pos += 1;
             }
             Event::Html(_) => {
@@ -485,7 +483,19 @@ fn parse_blocks(events: &[Event], pos: &mut usize) -> Vec<Block> {
                                 task = Some(*checked);
                                 *pos += 1;
                             }
-                            let item_blocks = parse_blocks(events, pos);
+                            let mut item_blocks = Vec::new();
+                            // In loose task lists the marker is inside the opening paragraph.
+                            if let (Some(Event::Start(Tag::Paragraph)), Some(Event::TaskListMarker(checked))) =
+                                (events.get(*pos), events.get(*pos + 1))
+                            {
+                                task = Some(*checked);
+                                *pos += 2;
+                                item_blocks.push(Block::Paragraph(parse_inlines(events, pos)));
+                                if matches!(events.get(*pos), Some(Event::End(TagEnd::Paragraph))) {
+                                    *pos += 1;
+                                }
+                            }
+                            item_blocks.extend(parse_blocks(events, pos));
                             if *pos < events.len() {
                                 *pos += 1; // End(Item)
                             }
@@ -607,6 +617,20 @@ fn parse_blocks(events: &[Event], pos: &mut usize) -> Vec<Block> {
                     *pos += 1;
                 }
                 footnotes.push((label, inner));
+            }
+            // Tight list items emit inline events directly, without paragraph tags.
+            Event::Text(_)
+            | Event::Code(_)
+            | Event::InlineMath(_)
+            | Event::InlineHtml(_)
+            | Event::SoftBreak
+            | Event::HardBreak
+            | Event::FootnoteReference(_)
+            | Event::Start(
+                Tag::Strong | Tag::Emphasis | Tag::Strikethrough | Tag::Link { .. } | Tag::Image { .. },
+            ) => {
+                let inlines = parse_inlines(events, pos);
+                blocks.push(Block::Paragraph(inlines));
             }
             Event::Start(_) => {
                 skip_tag(events, pos);
@@ -881,6 +905,34 @@ mod tests {
         };
         assert!(!ordered);
         assert_eq!(items.len(), 2);
+        for (item, label) in items.iter().zip(["one", "two"]) {
+            assert!(matches!(item.blocks.as_slice(), [Block::Paragraph(inlines)]
+                if inlines.len() == 1 && inlines[0].text == label));
+        }
+    }
+
+    #[test]
+    fn nested_and_loose_lists_keep_inline_text() {
+        let body = "- **outer**
+  - inner
+
+- [x] done
+
+  More details.
+";
+        let blocks = parse_markdown(body, &no_wiki);
+        let [Block::List { items, .. }] = blocks.as_slice() else {
+            panic!("expected a list: {blocks:?}");
+        };
+        assert!(matches!(items[0].blocks.as_slice(),
+            [Block::Paragraph(outer), Block::List { items: nested, .. }]
+                if outer[0].text == "outer" && outer[0].bold
+                    && matches!(nested[0].blocks.as_slice(), [Block::Paragraph(inner)]
+                        if inner[0].text == "inner")));
+        assert_eq!(items[1].task, Some(true));
+        assert!(matches!(items[1].blocks.as_slice(),
+            [Block::Paragraph(done), Block::Paragraph(details)]
+                if done[0].text == "done" && details[0].text == "More details."));
     }
 
     #[test]
@@ -892,6 +944,8 @@ mod tests {
         };
         assert_eq!(items[0].task, Some(false));
         assert_eq!(items[1].task, Some(true));
+        assert!(matches!(items[1].blocks.as_slice(), [Block::Paragraph(inlines)]
+            if inlines[0].text == "two"));
         let flipped = toggle_task_at(body, 0).unwrap();
         assert_eq!(flipped, "- [x] one\n- [x] two\n");
         let flipped = toggle_task_at(&flipped, 1).unwrap();

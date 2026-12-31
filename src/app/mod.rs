@@ -84,7 +84,8 @@ actions!(
         DismissPalette,
         NewNote,
         ToggleDistractionFree,
-        OpenSettings
+        OpenSettings,
+        Quit
     ]
 );
 
@@ -1172,8 +1173,10 @@ impl InkwellShell {
             this.on_body_changed(editor, cx);
         });
 
-        if selected_note_id.is_some() && !read_only {
+        if selected_note_id.is_some() && !read_only && editor_mode != EditorMode::Preview {
             window.focus(&body_focus, cx);
+        } else {
+            window.focus(&root_focus, cx);
         }
 
         Self {
@@ -1558,6 +1561,25 @@ pub(crate) fn run() {
         .run(|cx: &mut App| {
             editor::bind_keys(cx);
             bind_shortcuts(cx);
+            #[cfg(target_os = "macos")]
+            {
+                use gpui::{Menu, MenuItem};
+                cx.on_action(|_: &Quit, cx| cx.quit());
+                cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+                cx.set_menus([
+                    Menu::new("Inkwell").items([
+                        MenuItem::action("Preferences…", RunShortcut { id: ShortcutId::Settings }),
+                        MenuItem::separator(),
+                        MenuItem::action("Quit Inkwell", Quit),
+                    ]),
+                    Menu::new("View").items([
+                        MenuItem::action("Toggle Sidebar", RunShortcut { id: ShortcutId::ToggleSidebar }),
+                        MenuItem::action("Toggle Preview", RunShortcut { id: ShortcutId::TogglePreview }),
+                        MenuItem::action("Toggle Split View", RunShortcut { id: ShortcutId::Split }),
+                        MenuItem::action("Toggle Focus Mode", RunShortcut { id: ShortcutId::DistractionFree }),
+                    ]),
+                ]);
+            }
             let bounds = Bounds::centered(None, size(px(1360.), px(880.)), cx);
             cx.open_window(
                 WindowOptions {

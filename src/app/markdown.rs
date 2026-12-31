@@ -1,87 +1,89 @@
 use super::*;
 
 impl InkwellShell {
-    pub(super) fn render_inlines(
+    fn render_inlines(
         &self,
         inlines: &[Inline],
         theme: &Theme,
         base_color: Rgba,
-        size: gpui::Pixels,
+        size: Pixels,
         weight: FontWeight,
         cx: &mut Context<Self>,
+        paragraph_ids: &std::cell::Cell<usize>,
     ) -> Div {
-        let mut row = div()
-            .flex()
-            .flex_wrap()
-            .items_baseline()
-            .text_size(size)
-            .font_weight(weight)
-            .text_color(base_color);
-        for (i, inline) in inlines.iter().enumerate() {
-            let mut chunk = div()
-                .id(SharedString::from(format!("inline-{i}")))
-                .text_color(base_color);
-            let mut click: Option<Box<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>> = None;
+        let mut text = String::new();
+        let mut runs = Vec::new();
+        let mut link_ranges = Vec::new();
+        let mut links = Vec::new();
+        for inline in inlines {
+            let start = text.len();
             if let Some(label) = &inline.sup {
-                chunk = chunk
-                    .text_size(px(9.5))
-                    .text_color(theme.text_3())
-                    .child(format!("[{label}]"));
+                text.push('[');
+                text.push_str(label);
+                text.push(']');
+            } else {
+                text.push_str(&inline.text);
             }
-            if inline.code {
-                chunk = chunk
-                    .font_family("Menlo")
-                    .text_size(px(f32::from(size) * 0.85))
-                    .bg(theme.code())
-                    .border_1()
-                    .border_color(theme.border_subtle())
-                    .rounded(px(5.))
-                    .px(px(4.))
-                    .py(px(1.))
-                    .text_color(theme.text());
-            } else if inline.math {
-                chunk = chunk
-                    .font_family("Menlo")
-                    .italic()
-                    .text_color(theme.preview.link);
+            let len = text.len() - start;
+            if len == 0 {
+                continue;
             }
-            if inline.bold {
-                chunk = chunk.font_weight(FontWeight::BOLD);
+            let family = if inline.code || inline.math { "Menlo" } else { ".SystemUIFont" };
+            let mut font = gpui::font(family);
+            font.weight = if inline.bold { FontWeight::BOLD } else { weight };
+            if inline.italic || inline.math {
+                font.style = gpui::FontStyle::Italic;
             }
-            if inline.italic {
-                chunk = chunk.italic();
-            }
-            if inline.strike {
-                chunk = chunk.line_through().text_color(theme.text_3());
-            }
+            let color = if inline.link.is_some() || inline.math {
+                theme.preview.link
+            } else if inline.strike || inline.sup.is_some() {
+                theme.text_3()
+            } else {
+                base_color
+            };
             if let Some(link) = &inline.link {
-                chunk = chunk.text_color(theme.preview.link).underline();
-                if let Some(note_id) = link.strip_prefix("inkwell://note/") {
-                    let note_id = note_id.to_string();
-                    click = Some(Box::new(move |this, window, cx| {
-                        this.open_note_link(&note_id, window, cx);
-                    }));
-                } else if link.starts_with("http://")
-                    || link.starts_with("https://")
-                    || link.starts_with("mailto:")
+                if ["inkwell://note/", "https://", "http://", "mailto:"]
+                    .iter()
+                    .any(|prefix| link.starts_with(prefix))
                 {
-                    let url = link.clone();
-                    click = Some(Box::new(move |_this, _window, cx| {
-                        cx.open_url(&url);
-                    }));
+                    link_ranges.push(start..text.len());
+                    links.push(link.clone());
                 }
             }
-            if let Some(action) = click {
-                chunk = chunk.cursor_pointer().on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        action(this, window, cx);
-                    },
-                ));
-            }
-            chunk = chunk.child(inline.text.clone());
-            row = row.child(chunk);
+            runs.push(gpui::TextRun {
+                len,
+                font,
+                color: color.into(),
+                background_color: inline.code.then(|| theme.code().into()),
+                underline: inline.link.as_ref().map(|_| gpui::UnderlineStyle {
+                    thickness: px(1.),
+                    ..Default::default()
+                }),
+                strikethrough: inline.strike.then(|| gpui::StrikethroughStyle {
+                    thickness: px(1.),
+                    ..Default::default()
+                }),
+            });
         }
-        row
+
+        let styled = StyledText::new(text).with_runs(runs);
+        let row = div().w_full().min_w(px(0.)).text_size(size).line_height(relative(1.5));
+        if links.is_empty() {
+            return row.child(styled);
+        }
+        let id = paragraph_ids.get();
+        paragraph_ids.set(id + 1);
+        let shell = cx.weak_entity();
+        row.child(gpui::InteractiveText::new(("markdown-paragraph", id), styled).on_click(
+            link_ranges,
+            move |index, window, cx| {
+                if let Some(note_id) = links[index].strip_prefix("inkwell://note/") {
+                    let _ = shell.update(cx, |this, cx| this.open_note_link(note_id, window, cx));
+                } else {
+                    cx.open_url(&links[index]);
+                }
+            },
+        ))
     }
 
     pub(super) fn render_code_block(
@@ -248,6 +250,20 @@ impl InkwellShell {
         cx: &mut Context<Self>,
         tasks: &mut usize,
     ) -> Vec<AnyElement> {
+        self.render_blocks_inner(blocks, theme, base_color, interactive, tight, cx, tasks, &Default::default())
+    }
+
+    fn render_blocks_inner(
+        &self,
+        blocks: &[Block],
+        theme: &Theme,
+        base_color: Rgba,
+        interactive: bool,
+        tight: bool,
+        cx: &mut Context<Self>,
+        tasks: &mut usize,
+        paragraph_ids: &std::cell::Cell<usize>,
+    ) -> Vec<AnyElement> {
         let mut out: Vec<AnyElement> = Vec::new();
         for (idx, block) in blocks.iter().enumerate() {
             let first = idx == 0;
@@ -269,6 +285,7 @@ impl InkwellShell {
                             px(size),
                             FontWeight::BOLD,
                             cx,
+                            paragraph_ids,
                         )
                         .mt(px(if tight { mt * 0.5 } else { mt }))
                         .mb(px(if tight { mb * 0.5 } else { mb }));
@@ -290,6 +307,7 @@ impl InkwellShell {
                         px(15.),
                         FontWeight::NORMAL,
                         cx,
+                            paragraph_ids,
                     );
                     let el = div().flex().flex_col().mb(px(if tight { 6. } else { 15. })).child(row);
                     out.push(el.into_any_element());
@@ -305,7 +323,7 @@ impl InkwellShell {
                     out.push(el.into_any_element());
                 }
                 Block::Footnote { label, blocks } => {
-                    let content = self.render_blocks(
+                    let content = self.render_blocks_inner(
                         blocks,
                         theme,
                         theme.text_2(),
@@ -313,6 +331,7 @@ impl InkwellShell {
                         true,
                         cx,
                         tasks,
+                        paragraph_ids,
                     );
                     out.push(
                         div()
@@ -347,7 +366,7 @@ impl InkwellShell {
                     );
                 }
                 Block::Quote(inner) => {
-                    let content = self.render_blocks(
+                    let content = self.render_blocks_inner(
                         inner,
                         theme,
                         theme.text_2(),
@@ -355,6 +374,7 @@ impl InkwellShell {
                         true,
                         cx,
                         tasks,
+                        paragraph_ids,
                     );
                     out.push(
                         div()
@@ -443,7 +463,7 @@ impl InkwellShell {
                             .min_w(px(0.))
                             .flex()
                             .flex_col()
-                            .children(self.render_blocks(
+                            .children(self.render_blocks_inner(
                                 &item.blocks,
                                 theme,
                                 base_color,
@@ -451,6 +471,7 @@ impl InkwellShell {
                                 true,
                                 cx,
                                 tasks,
+                                paragraph_ids,
                             ));
                         rows.push(
                             div()
@@ -500,11 +521,12 @@ impl InkwellShell {
                                 FontWeight::NORMAL
                             },
                             cx,
+                            paragraph_ids,
                         );
                         if matches!(align, Some(preview::Alignment::Center)) {
-                            inline_row = inline_row.justify_center();
+                            inline_row = inline_row.text_center();
                         } else if matches!(align, Some(preview::Alignment::Right)) {
-                            inline_row = inline_row.justify_end();
+                            inline_row = inline_row.text_right();
                         }
                         let mut c = div()
                             .flex_1()
