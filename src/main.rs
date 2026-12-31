@@ -501,6 +501,8 @@ enum MenuAction {
     ForkTemplate(String),
     DuplicateTemplate(String),
     DeleteTemplate(String),
+    OpenWorkspace(String),
+    ExitWorkspace,
 }
 
 #[derive(Debug, Clone)]
@@ -962,6 +964,7 @@ struct InkwellShell {
     template_picker_focus: FocusHandle,
     template_picker_query: String,
     template_picker_target: Option<String>,
+    workspace_id: Option<String>,
     history_past: Vec<String>,
     history_future: Vec<String>,
     editor_mode: EditorMode,
@@ -1171,6 +1174,7 @@ impl InkwellShell {
             template_picker_focus,
             template_picker_query: String::new(),
             template_picker_target: None,
+            workspace_id: None,
             history_past: Vec::new(),
             history_future: Vec::new(),
             palette_open: false,
@@ -2187,6 +2191,12 @@ impl InkwellShell {
     }
 
     fn set_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(workspace) = self.workspace_id.clone() {
+            let in_tree = matches!(&view, View::Notebook(id) if self.notebook_in_tree(&workspace, id));
+            if !in_tree {
+                self.workspace_id = None;
+            }
+        }
         self.view = view;
         self.search.clear();
         self.search_global = matches!(self.view, View::All);
@@ -2646,6 +2656,128 @@ impl InkwellShell {
         }))
     }
 
+    fn notebook_in_tree(&self, workspace_id: &str, notebook_id: &str) -> bool {
+        if workspace_id == notebook_id {
+            return true;
+        }
+        let mut current = Some(notebook_id.to_string());
+        while let Some(id) = current {
+            if id == workspace_id {
+                return true;
+            }
+            current = self
+                .data
+                .notebooks
+                .iter()
+                .find(|b| b.id == id)
+                .and_then(|b| b.parentId.clone());
+        }
+        false
+    }
+
+    fn open_workspace(&mut self, notebook_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.data.notebooks.iter().any(|b| b.id == notebook_id) {
+            return;
+        }
+        self.workspace_id = Some(notebook_id.clone());
+        self.view = View::Notebook(notebook_id.clone());
+        self.search.clear();
+        self.search_global = false;
+        let list = self.visible_notes();
+        let first = list.first().map(|n| n.id.clone());
+        self.selected_ids = first.iter().cloned().collect();
+        self.selected_note_id = first.clone();
+        self.load_note(first, window, cx);
+        self.persist();
+        let name = self
+            .data
+            .notebooks
+            .iter()
+            .find(|b| b.id == notebook_id)
+            .map(|b| b.name.clone())
+            .unwrap_or(notebook_id);
+        self.push_toast(format!("Workspace: {name}"), ToastKind::Success, cx);
+    }
+
+    fn exit_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.workspace_id = None;
+        self.set_view(View::All, window, cx);
+        self.persist();
+    }
+
+    fn render_workspace_banner(&self, notebook: &data::Notebook, cx: &mut Context<Self>) -> Div {
+        let theme = self.current_theme();
+        let id = notebook.id.clone();
+        let name = notebook.name.clone();
+        let exit_id = SharedString::from(format!("workspace-exit-{id}"));
+        div()
+            .m(px(4.))
+            .px(px(10.))
+            .py(px(8.))
+            .rounded(px(8.))
+            .bg(theme.accent_soft())
+            .border_1()
+            .border_color(theme.border_subtle())
+            .flex()
+            .flex_col()
+            .gap(px(3.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("workspace-open-{id}")))
+                            .flex_1()
+                            .min_w(px(0.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.set_view(View::Notebook(id.clone()), window, cx);
+                            }))
+                            .child(
+                                div()
+                                    .text_size(px(9.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.accent_text())
+                                    .child("WORKSPACE"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text())
+                                    .text_ellipsis()
+                                    .child(name.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(exit_id)
+                            .size(px(20.))
+                            .rounded(px(4.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(theme.text_3())
+                            .cursor_pointer()
+                            .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+                            .child(lucide(LucideIcon::X).size(px(12.)))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.exit_workspace(window, cx);
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(10.))
+                    .text_color(theme.text_3())
+                    .child("Click to open this workspace"),
+            )
+    }
+
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let theme = self.current_theme();
         let depths = notebook_depths(&self.data);
@@ -2707,6 +2839,16 @@ impl InkwellShell {
             .bg(theme.sidebar())
             .border_r_1()
             .border_color(theme.border_subtle())
+            .child(
+                match self
+                    .workspace_id
+                    .as_ref()
+                    .and_then(|id| self.data.notebooks.iter().find(|b| &b.id == id))
+                {
+                    Some(notebook) => self.render_workspace_banner(notebook, cx),
+                    None => div(),
+                },
+            )
             .child(self.nav_row(
                 "All Notes",
                 LucideIcon::BookOpen,
@@ -7828,6 +7970,8 @@ impl InkwellShell {
             MenuAction::ForkTemplate(key) => self.fork_template(&key, window, cx),
             MenuAction::DuplicateTemplate(note_id) => self.duplicate_template(&note_id, window, cx),
             MenuAction::DeleteTemplate(note_id) => self.delete_template(&note_id, window, cx),
+            MenuAction::OpenWorkspace(id) => self.open_workspace(id, window, cx),
+            MenuAction::ExitWorkspace => self.exit_workspace(window, cx),
         }
     }
 
@@ -8271,6 +8415,20 @@ impl InkwellShell {
                 "Open Notebook",
                 Some(LucideIcon::BookOpen),
                 MenuAction::SetView(View::Notebook(notebook_id.to_string())),
+                false,
+            ),
+            menu_entry(
+                if self.workspace_id.as_deref() == Some(notebook_id) {
+                    "Exit Workspace"
+                } else {
+                    "Open as Workspace"
+                },
+                Some(LucideIcon::BookOpen),
+                if self.workspace_id.as_deref() == Some(notebook_id) {
+                    MenuAction::ExitWorkspace
+                } else {
+                    MenuAction::OpenWorkspace(notebook_id.to_string())
+                },
                 false,
             ),
             menu_entry(
