@@ -8532,21 +8532,38 @@ impl InkwellShell {
         cx.notify();
     }
 
-    fn filtered_template_entries(&self) -> Vec<templates::TemplateEntry> {
+    fn picker_entries(&self) -> Vec<(String, templates::TemplateEntry)> {
         let query = self.template_picker_query.trim().to_lowercase();
         let entries = self.template_entries();
         if query.is_empty() {
-            return entries;
+            let mut rows: Vec<(String, templates::TemplateEntry)> = Vec::new();
+            let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+            for key in &self.data.settings.recentTemplates {
+                if let Some(entry) = entries.iter().find(|entry| &entry.key == key)
+                    && seen.insert(entry.key.clone())
+                {
+                    rows.push(("Recent".to_string(), entry.clone()));
+                }
+            }
+            for entry in entries {
+                if seen.contains(&entry.key) {
+                    continue;
+                }
+                rows.push((entry.category.clone(), entry));
+            }
+            rows
+        } else {
+            entries
+                .into_iter()
+                .filter(|entry| {
+                    entry.name.to_lowercase().contains(&query)
+                        || entry.description.to_lowercase().contains(&query)
+                        || entry.category.to_lowercase().contains(&query)
+                        || entry.tags.iter().any(|tag| tag.to_lowercase().contains(&query))
+                })
+                .map(|entry| (entry.category.clone(), entry))
+                .collect()
         }
-        entries
-            .into_iter()
-            .filter(|entry| {
-                entry.name.to_lowercase().contains(&query)
-                    || entry.description.to_lowercase().contains(&query)
-                    || entry.category.to_lowercase().contains(&query)
-                    || entry.tags.iter().any(|tag| tag.to_lowercase().contains(&query))
-            })
-            .collect()
     }
 
     fn push_recent_template(&mut self, key: &str) {
@@ -8857,7 +8874,11 @@ impl InkwellShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let entries = self.filtered_template_entries();
+        let entries: Vec<templates::TemplateEntry> = self
+            .picker_entries()
+            .into_iter()
+            .map(|(_, entry)| entry)
+            .collect();
         let ks = &event.keystroke;
         match ks.key.as_str() {
             "escape" => self.close_template_picker(cx),
@@ -8924,9 +8945,9 @@ impl InkwellShell {
             return div();
         }
         let theme = self.current_theme();
-        let entries = self.filtered_template_entries();
+        let entries = self.picker_entries();
         let selected_index = self.template_picker_active.min(entries.len().saturating_sub(1));
-        let selected = entries.get(selected_index).cloned();
+        let selected = entries.get(selected_index).map(|(_, entry)| entry.clone());
         let target_title = self
             .template_picker_target
             .as_ref()
@@ -8939,11 +8960,11 @@ impl InkwellShell {
                 }
             })
             .unwrap_or_default();
-        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut list_rows: Vec<AnyElement> = Vec::new();
         let mut last_category = String::new();
-        for (index, entry) in entries.iter().enumerate() {
-            if entry.category != last_category {
-                rows.push(
+        for (index, (group, entry)) in entries.iter().enumerate() {
+            if *group != last_category {
+                list_rows.push(
                     div()
                         .w_full()
                         .px(px(6.))
@@ -8951,10 +8972,10 @@ impl InkwellShell {
                         .text_size(px(10.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_3())
-                        .child(entry.category.to_uppercase())
+                        .child(group.to_uppercase())
                         .into_any_element(),
                 );
-                last_category = entry.category.clone();
+                last_category = group.clone();
             }
             let active = index == selected_index;
             let name = entry.name.clone();
@@ -8965,7 +8986,7 @@ impl InkwellShell {
                 status_label(&entry.status),
                 entry.tags.join(", ")
             );
-            rows.push(
+            list_rows.push(
                 div()
                     .id(SharedString::from(format!("template-picker-row-{index}")))
                     .w_full()
@@ -9030,7 +9051,7 @@ impl InkwellShell {
             );
         }
         if entries.is_empty() {
-            rows.push(
+            list_rows.push(
                 div()
                     .flex()
                     .flex_col()
@@ -9042,7 +9063,11 @@ impl InkwellShell {
                     .text_size(px(12.))
                     .text_color(theme.text_3())
                     .child(lucide(LucideIcon::Search).size(px(20.)))
-                    .child(format!("No templates match “{}”", self.template_picker_query))
+                    .child(if self.template_picker_query.trim().is_empty() {
+                        "No templates yet — create one with the + button or fork a built-in.".to_string()
+                    } else {
+                        format!("No templates match “{}”", self.template_picker_query)
+                    })
                     .into_any_element(),
             );
         }
@@ -9353,7 +9378,7 @@ impl InkwellShell {
                                     .py(px(6.))
                                     .track_focus(&self.template_picker_focus)
                                     .on_key_down(cx.listener(Self::template_picker_key_down))
-                                    .children(rows),
+                                    .children(list_rows),
                             )
                             .child(preview),
                     )
@@ -9800,7 +9825,15 @@ impl InkwellShell {
 
     fn note_to_html(&self, note: &Note) -> String {
         let mut body = String::new();
-        pulldown_cmark::html::push_html(&mut body, pulldown_cmark::Parser::new(&note.body));
+        let options = pulldown_cmark::Options::ENABLE_TABLES
+            | pulldown_cmark::Options::ENABLE_STRIKETHROUGH
+            | pulldown_cmark::Options::ENABLE_TASKLISTS
+            | pulldown_cmark::Options::ENABLE_MATH
+            | pulldown_cmark::Options::ENABLE_FOOTNOTES;
+        pulldown_cmark::html::push_html(
+            &mut body,
+            pulldown_cmark::Parser::new_ext(&note.body, options),
+        );
         let theme = self.current_theme();
         let title = if note.title.trim().is_empty() {
             "Untitled"
