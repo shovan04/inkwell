@@ -496,6 +496,11 @@ enum MenuAction {
     DeleteTag(String),
     NewTag,
     TemplatePicker(String),
+    CreateFromTemplate(String),
+    ApplyTemplateToCurrent(String),
+    ForkTemplate(String),
+    DuplicateTemplate(String),
+    DeleteTemplate(String),
 }
 
 #[derive(Debug, Clone)]
@@ -3020,6 +3025,7 @@ impl InkwellShell {
         }
         for entry in &filtered {
             let key = entry.key.clone();
+            let menu_key = key.clone();
             let name = entry.name.clone();
             let description = entry.description.clone();
             let meta = format!(
@@ -3043,6 +3049,14 @@ impl InkwellShell {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.create_note_from_template_key(&key, window, cx);
                     }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                            if event.button == MouseButton::Right {
+                                this.open_template_context_menu(&menu_key, event.position, window, cx);
+                            }
+                        }),
+                    )
                     .child(
                         div()
                             .text_size(px(13.))
@@ -7626,6 +7640,26 @@ impl InkwellShell {
                 self.open_template_picker(window, cx);
                 self.template_picker_target = Some(note_id);
             }
+            MenuAction::CreateFromTemplate(key) => {
+                self.create_note_from_template_key(&key, window, cx);
+            }
+            MenuAction::ApplyTemplateToCurrent(key) => {
+                let target = self.selected_note_id.clone().filter(|id| {
+                    self.note_by_id(id)
+                        .map(|note| note.deletedAt.is_none() && !note.isTemplate)
+                        .unwrap_or(false)
+                });
+                match target {
+                    Some(note_id) => {
+                        self.open_template_picker(window, cx);
+                        self.template_picker_target = Some(note_id);
+                    }
+                    None => self.create_note_from_template_key(&key, window, cx),
+                }
+            }
+            MenuAction::ForkTemplate(key) => self.fork_template(&key, window, cx),
+            MenuAction::DuplicateTemplate(note_id) => self.duplicate_template(&note_id, window, cx),
+            MenuAction::DeleteTemplate(note_id) => self.delete_template(&note_id, window, cx),
         }
     }
 
@@ -8454,6 +8488,200 @@ impl InkwellShell {
         list.truncate(6);
     }
 
+    fn new_note_id(&self) -> String {
+        let ts = now_ms();
+        let mut id = format!("note-{ts:x}");
+        let mut n = 1;
+        while self.data.notes.iter().any(|x| x.id == id) {
+            id = format!("note-{ts:x}-{n}");
+            n += 1;
+        }
+        id
+    }
+
+    fn default_book_id(&self) -> String {
+        let candidate = match &self.view {
+            View::Notebook(id) => id.clone(),
+            _ => self.data.settings.lastBookId.clone(),
+        };
+        if self
+            .data
+            .notebooks
+            .iter()
+            .any(|b| b.id.as_str() == candidate.as_str())
+        {
+            candidate
+        } else {
+            self.data
+                .notebooks
+                .first()
+                .map(|b| b.id.clone())
+                .unwrap_or_default()
+        }
+    }
+
+    fn fork_template(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(entry) = self
+            .template_entries()
+            .into_iter()
+            .find(|entry| entry.key == key)
+        else {
+            return;
+        };
+        if entry.kind == "custom" {
+            return;
+        }
+        let ts = now_ms();
+        let mut tag_ids = Vec::new();
+        for name in &entry.tags {
+            tag_ids.push(self.ensure_tag(name));
+        }
+        let id = self.new_note_id();
+        let note = Note {
+            id: id.clone(),
+            title: entry.name.clone(),
+            body: entry.body.clone(),
+            bookId: self.default_book_id(),
+            tags: tag_ids,
+            status: entry.status.clone(),
+            pinned: false,
+            createdAt: ts,
+            updatedAt: ts,
+            deletedAt: None,
+            isTemplate: true,
+            trashedFromBookId: None,
+        };
+        self.data.notes.push(note);
+        self.persist();
+        self.push_toast(
+            format!("Forked “{}” as a custom template", entry.name),
+            ToastKind::Success,
+            cx,
+        );
+        let _ = window;
+    }
+
+    fn duplicate_template(&mut self, note_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(src) = self
+            .data
+            .notes
+            .iter()
+            .find(|note| note.id == note_id && note.isTemplate)
+            .cloned()
+        else {
+            return;
+        };
+        let ts = now_ms();
+        let id = self.new_note_id();
+        let title = if src.title.trim().is_empty() {
+            "Untitled template copy".to_string()
+        } else {
+            format!("{} copy", src.title.trim())
+        };
+        let copy = Note {
+            id: id.clone(),
+            title,
+            body: src.body.clone(),
+            bookId: src.bookId.clone(),
+            tags: src.tags.clone(),
+            status: src.status.clone(),
+            pinned: false,
+            createdAt: ts,
+            updatedAt: ts,
+            deletedAt: None,
+            isTemplate: true,
+            trashedFromBookId: None,
+        };
+        let pos = self
+            .data
+            .notes
+            .iter()
+            .position(|note| note.id == note_id)
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        self.data.notes.insert(pos.min(self.data.notes.len()), copy);
+        self.persist();
+        self.push_toast("Template duplicated", ToastKind::Success, cx);
+        let _ = window;
+    }
+
+    fn delete_template(&mut self, note_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(src) = self
+            .data
+            .notes
+            .iter()
+            .find(|note| note.id == note_id && note.isTemplate)
+            .cloned()
+        else {
+            return;
+        };
+        self.data.notes.retain(|note| note.id != note_id);
+        if self.selected_note_id.as_deref() == Some(note_id) {
+            self.selected_note_id = None;
+            self.selected_ids.clear();
+            self.load_note(None, window, cx);
+        }
+        self.persist();
+        self.push_toast(
+            format!("Deleted template “{}”", src.title.trim()),
+            ToastKind::Success,
+            cx,
+        );
+    }
+
+    fn open_template_context_menu(
+        &mut self,
+        key: &str,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(entry) = self
+            .template_entries()
+            .into_iter()
+            .find(|entry| entry.key == key)
+        else {
+            return;
+        };
+        let mut items: Vec<MenuEntry> = vec![
+            menu_entry(
+                "Create Note from Template",
+                Some(LucideIcon::FilePlus),
+                MenuAction::CreateFromTemplate(entry.key.clone()),
+                false,
+            ),
+            menu_entry(
+                "Apply to This Note",
+                Some(LucideIcon::SquarePen),
+                MenuAction::ApplyTemplateToCurrent(entry.key.clone()),
+                false,
+            ),
+            menu_separator(),
+        ];
+        if entry.kind == "builtin" {
+            items.push(menu_entry(
+                "Customize (Save as Custom Template)…",
+                Some(LucideIcon::Pencil),
+                MenuAction::ForkTemplate(entry.key.clone()),
+                false,
+            ));
+        } else if let Some(note_id) = entry.note_id.clone() {
+            items.push(menu_entry(
+                "Duplicate Template",
+                Some(LucideIcon::Copy),
+                MenuAction::DuplicateTemplate(note_id.clone()),
+                false,
+            ));
+            items.push(menu_entry(
+                "Delete Template…",
+                Some(LucideIcon::Trash2),
+                MenuAction::DeleteTemplate(note_id),
+                true,
+            ));
+        }
+        self.open_menu(items, position, window, cx);
+    }
+
     fn apply_template_to_note(
         &mut self,
         note_id: &str,
@@ -8629,7 +8857,6 @@ impl InkwellShell {
                 last_category = entry.category.clone();
             }
             let active = index == selected_index;
-            let key = entry.key.clone();
             let name = entry.name.clone();
             let description = entry.description.clone();
             let meta = format!(
