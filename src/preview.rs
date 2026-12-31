@@ -8,7 +8,8 @@
 //! into renderable blocks/inlines. Wiki links (`[[Note]]`) are resolved
 //! against the workspace before parsing.
 
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+pub use pulldown_cmark::Alignment;
 
 /// A styled inline run inside a block.
 #[derive(Debug, Clone, PartialEq, Eq)]

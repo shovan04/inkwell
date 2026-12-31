@@ -320,12 +320,8 @@ pub struct TextEditor {
 }
 
 impl TextEditor {
-    pub fn new(
-        focus_handle: FocusHandle,
-        config: EditorConfig,
-        initial: impl Into<String>,
-        _cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(config: EditorConfig, initial: impl Into<String>, cx: &mut Context<Self>) -> Self {
+        let focus_handle = cx.focus_handle();
         let content = normalize_newlines(&initial.into());
         let end = content.len();
         Self {
@@ -369,8 +365,7 @@ impl TextEditor {
             return;
         }
         self.content = text;
-        let end = self.content.len();
-        self.selected_range = end..end;
+        self.selected_range = 0..0;
         self.selection_reversed = false;
         self.marked_range = None;
         self.undo_stack.clear();
@@ -893,6 +888,14 @@ impl TextEditor {
             window.focus(&next, cx);
             cx.notify();
         }
+    }
+
+    pub fn undo_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.undo(&Undo, window, cx);
+    }
+
+    pub fn redo_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.redo(&Redo, window, cx);
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
@@ -1733,12 +1736,17 @@ fn build_runs(
 
     let mut runs: Vec<TextRun> = Vec::new();
     let mut cursor = line_start;
-    for span in spans {
-        if span.range.end <= line_start || span.range.start >= line_end {
-            continue;
-        }
+    let mut line_spans: Vec<&Span> = spans
+        .iter()
+        .filter(|sp| sp.range.end > line_start && sp.range.start < line_end)
+        .collect();
+    line_spans.sort_by_key(|sp| (sp.range.start, sp.range.end));
+    for span in line_spans {
         let s = span.range.start.max(line_start);
         let e = span.range.end.min(line_end);
+        if s < cursor {
+            continue;
+        }
         if s > cursor {
             runs.push(TextRun {
                 len: s - cursor,
