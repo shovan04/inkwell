@@ -210,6 +210,7 @@ impl InkwellShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.current_theme();
+        let list_leftmost = !self.data.settings.sidebarVisible;
         let entries = self.template_entries();
         let query = self.search.trim().to_lowercase();
         let filtered: Vec<&templates::TemplateEntry> = entries
@@ -298,18 +299,16 @@ impl InkwellShell {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .pt(if window.is_fullscreen() || window.is_simple_fullscreen() {
-                px(0.)
-            } else {
-                px(28.)
-            })
             .child(
                 div()
+                    .relative()
                     .flex()
                     .items_center()
                     .justify_between()
                     .h(px(46.))
-                    .px(px(14.))
+                    .pl(if list_leftmost { px(32.) } else { px(14.) })
+                    .pr(px(14.))
+                    .child(self.header_drag(theme.list(), cx))
                     .child(
                         div()
                             .text_size(px(14.))
@@ -524,6 +523,7 @@ impl InkwellShell {
             return self.render_templates_list(window, cx);
         }
         let theme = self.current_theme();
+        let list_leftmost = !self.data.settings.sidebarVisible;
         let notes = self.visible_notes();
         let count = notes.len();
         let in_trash = matches!(self.view, View::Trash);
@@ -551,18 +551,16 @@ impl InkwellShell {
             .flex_col()
             .overflow_hidden()
             .min_w(px(0.))
-            .pt(if window.is_fullscreen() || window.is_simple_fullscreen() {
-                px(0.)
-            } else {
-                px(28.)
-            })
             .child(
                 div()
+                    .relative()
                     .flex()
                     .items_center()
                     .justify_between()
                     .h(px(46.))
-                    .px(px(14.))
+                    .pl(if list_leftmost { px(32.) } else { px(14.) })
+                    .pr(px(14.))
+                    .child(self.header_drag(theme.list(), cx))
                     .child(
                         div()
                             .min_w(px(0.))
@@ -1026,17 +1024,6 @@ impl InkwellShell {
                 .child("pinned on top")
         };
         panel = panel.child(self.list_footer(&theme, footer_text, Some(footer_right.into_any_element())));
-
-        panel = panel.child(
-            if !window.is_fullscreen() && !window.is_simple_fullscreen() {
-                self.chrome_strip(theme.list(), cx)
-                    .absolute()
-                    .left(px(0.))
-                    .top(px(0.))
-            } else {
-                div()
-            },
-        );
 
         panel.into_any_element()
     }

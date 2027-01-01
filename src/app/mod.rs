@@ -1788,6 +1788,28 @@ impl InkwellShell {
 }
 
 impl InkwellShell {
+    /// Invisible hit layer for empty header space: dragging moves the window and
+    /// a double-click zooms it, while interactive controls stay on top.
+    fn header_drag(&self, bg: Rgba, cx: &mut Context<Self>) -> Div {
+        div()
+            .absolute()
+            .left(px(0.))
+            .top(px(0.))
+            .right(px(0.))
+            .bottom(px(0.))
+            .bg(bg)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |_, event: &gpui::MouseDownEvent, window, _| {
+                    if event.click_count >= 2 {
+                        window.zoom_window();
+                    } else {
+                        window.start_window_move();
+                    }
+                }),
+            )
+    }
+
     fn new_note_action(&mut self, _: &NewNote, window: &mut Window, cx: &mut Context<Self>) {
         self.create_note(window, cx);
     }

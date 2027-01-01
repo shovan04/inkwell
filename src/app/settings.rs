@@ -1,5 +1,45 @@
 use super::*;
 
+fn shorten_data_path(path: &str) -> String {
+    let parts: Vec<&str> = path
+        .trim_matches('/')
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.len() <= 4 {
+        return path.to_string();
+    }
+    let leading = if path.starts_with('/') { "/" } else { "" };
+    format!(
+        "{}{}/{}/...../{}/{}",
+        leading,
+        parts[0],
+        parts[1],
+        parts[parts.len() - 2],
+        parts[parts.len() - 1]
+    )
+}
+
+struct CopyPathTooltip {
+    theme: Theme,
+}
+
+impl Render for CopyPathTooltip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(6.))
+            .bg(self.theme.elevated())
+            .border_1()
+            .border_color(self.theme.border())
+            .shadow_md()
+            .text_size(px(11.))
+            .text_color(self.theme.text())
+            .child("Copy data file path")
+    }
+}
+
 impl InkwellShell {
     pub(super) fn setting_row(&self, theme: &Theme, label: &str, control: impl IntoElement) -> Div {
         let description = match label {
@@ -296,6 +336,99 @@ impl InkwellShell {
             .into_any_element()
     }
 
+    fn copy_path_button(
+        &self,
+        theme: &Theme,
+        full_path: String,
+        feedback: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tooltip_theme = theme.clone();
+        div()
+            .id("copy-data-file-path")
+            .size(px(24.))
+            .rounded(px(5.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(theme.text_3())
+            .cursor_pointer()
+            .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+            .aria_label("Copy data file path")
+            .tooltip(move |_window, cx| {
+                cx.new(|_| CopyPathTooltip {
+                    theme: tooltip_theme.clone(),
+                })
+                .into()
+            })
+            .child(icon_color(LucideIcon::Copy, 13., theme.text_3()))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.copy_text_to_clipboard(full_path.clone(), feedback, cx)
+            }))
+            .into_any_element()
+    }
+
+    fn data_file_control(
+        &self,
+        theme: &Theme,
+        full_path: String,
+        feedback: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let display = shorten_data_path(&full_path);
+        let copy = self.copy_path_button(theme, full_path.clone(), feedback, cx);
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .flex_1()
+            .min_w(px(160.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .text_size(px(11.))
+                    .font_family("Menlo")
+                    .text_color(theme.text_3())
+                    .child(display),
+            )
+            .child(copy)
+            .into_any_element()
+    }
+
+    fn setting_row_wrap(
+        &self,
+        theme: &Theme,
+        label: &str,
+        control: impl IntoElement,
+    ) -> Div {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .px(px(14.))
+            .py(px(12.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(theme.text())
+                            .child(label.to_string()),
+                    ),
+            )
+            .child(control)
+    }
+
     fn primary_button(
         &self,
         theme: &Theme,
@@ -439,15 +572,15 @@ impl InkwellShell {
                 .child(div().pt(px(8.)).text_size(px(14.)).font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text()).child("Automatic backup"))
                 .child(self.backup_controls(theme, cx))
-                .child(self.setting_row(
+                .child(self.setting_row_wrap(
                     theme,
                     "Data file",
-                    div()
-                        .text_size(px(11.))
-                        .font_family("Menlo")
-                        .text_color(theme.text_3())
-                        .text_ellipsis()
-                        .child(crate::persist::data_path().display().to_string()),
+                    self.data_file_control(
+                        theme,
+                        crate::persist::data_path().display().to_string(),
+                        "Copied",
+                        cx,
+                    ),
                 ))
                 .into_any_element(),
             SettingsTab::Appearance => {
@@ -880,7 +1013,7 @@ impl InkwellShell {
                         self.data_row(
                             theme,
                             "Data file",
-                            self.path_control(theme, data_path, cx),
+                            self.data_file_control(theme, data_path, "Copied", cx),
                         ),
                         self.data_row(
                             theme,
@@ -1266,5 +1399,41 @@ impl InkwellShell {
         let idx = order.iter().position(|s| *s == current).unwrap_or(0) as i32;
         let next = order[((idx + direction + order.len() as i32) % order.len() as i32) as usize];
         self.set_sort_order(next, window, cx);
+    }
+}
+
+#[cfg(test)]
+mod data_path_tests {
+    use super::shorten_data_path;
+
+    #[test]
+    fn short_paths_are_unchanged() {
+        assert_eq!(
+            shorten_data_path("/Users/alex/data.json"),
+            "/Users/alex/data.json"
+        );
+        assert_eq!(
+            shorten_data_path("/Users/alex/Library/data.json"),
+            "/Users/alex/Library/data.json"
+        );
+        assert_eq!(shorten_data_path("data.json"), "data.json");
+    }
+
+    #[test]
+    fn long_paths_keep_first_two_and_last_two() {
+        assert_eq!(
+            shorten_data_path(
+                "/Users/alex/Library/Application Support/Inkwell/data.json"
+            ),
+            "/Users/alex/...../Inkwell/data.json"
+        );
+    }
+
+    #[test]
+    fn long_relative_path_is_shortened_without_leading_slash() {
+        assert_eq!(
+            shorten_data_path("Library/Application Support/Inkwell/data.json"),
+            "Library/Application/...../Inkwell/data.json"
+        );
     }
 }
