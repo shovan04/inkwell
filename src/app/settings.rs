@@ -737,6 +737,10 @@ impl InkwellShell {
                         .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_2()).child(title)).child(group));
                 }
+                page = page.child(
+                    div().text_size(px(11.)).text_color(theme.text_3())
+                        .child("When Settings is open, Ctrl+Tab / Ctrl+Shift+Tab switches tabs."),
+                );
                 page.into_any_element()
             }
             SettingsTab::Data => {

@@ -45,6 +45,8 @@ enum ShortcutId {
     Palette,
     TemplatePicker,
     Settings,
+    SettingsNextTab,
+    SettingsPrevTab,
     ToggleSidebar,
     ToggleNoteList,
     DistractionFree,
@@ -1843,6 +1845,13 @@ fn bind_shortcuts(cx: &mut App) {
             KeyBinding::new("cmd-ctrl-f", RunShortcut { id: ShortcutId::Fullscreen }, None),
             KeyBinding::new("cmd-ctrl-m", RunShortcut { id: ShortcutId::Minimize }, None),
             KeyBinding::new("cmd-ctrl-plus", RunShortcut { id: ShortcutId::Zoom }, None),
+            KeyBinding::new("ctrl-tab", RunShortcut { id: ShortcutId::SettingsNextTab }, None),
+            KeyBinding::new("ctrl-shift-tab", RunShortcut { id: ShortcutId::SettingsPrevTab }, None),
+        ]);
+    } else {
+        cx.bind_keys([
+            KeyBinding::new("ctrl-tab", RunShortcut { id: ShortcutId::SettingsNextTab }, None),
+            KeyBinding::new("ctrl-shift-tab", RunShortcut { id: ShortcutId::SettingsPrevTab }, None),
         ]);
     }
     bind_mod!(cx, ShortcutId::DistractionFree, "d", shift);

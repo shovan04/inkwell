@@ -27,6 +27,8 @@ impl InkwellShell {
                     | ShortcutId::Zoom
                     | ShortcutId::Minimize
                     | ShortcutId::BringAllToFront
+                    | ShortcutId::SettingsNextTab
+                    | ShortcutId::SettingsPrevTab
             )
         {
             return;
@@ -50,6 +52,16 @@ impl InkwellShell {
             ShortcutId::Palette => self.toggle_palette(&TogglePalette, window, cx),
             ShortcutId::TemplatePicker => self.open_template_picker(window, cx),
             ShortcutId::Settings => self.open_settings(window, cx),
+            ShortcutId::SettingsNextTab => {
+                if self.settings_open {
+                    self.cycle_settings_tab(1, cx);
+                }
+            }
+            ShortcutId::SettingsPrevTab => {
+                if self.settings_open {
+                    self.cycle_settings_tab(-1, cx);
+                }
+            }
             ShortcutId::ToggleSidebar => {
                 self.data.settings.sidebarVisible = !self.data.settings.sidebarVisible;
                 self.persist();
