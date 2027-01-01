@@ -98,11 +98,6 @@ impl InkwellShell {
         let theme = self.current_theme();
         let items = filtered_items(&self.data, &self.palette_query);
         let selected = self.palette_selected.min(items.len().saturating_sub(1));
-        let query_display = if self.palette_query.is_empty() {
-            "Search commands, notebooks, tags, notes…".to_string()
-        } else {
-            self.palette_query.clone()
-        };
         let empty = items.is_empty();
         let mut list = div()
             .id("palette-list")
@@ -134,7 +129,7 @@ impl InkwellShell {
                             .child("No results"),
                     )
                     .child(if self.palette_query.trim().is_empty() {
-                        "Type to search commands, notebooks, tags, and notes.".to_string()
+                        "Try a different search scope.".to_string()
                     } else {
                         format!(
                             "Nothing matches “{}”. Try fewer characters.",
@@ -150,21 +145,41 @@ impl InkwellShell {
             } else {
                 rgba(0x00000000)
             };
-            let group = match item.hint.as_str() {
-                "view" => "Views",
-                "notebook" => "Notebooks",
-                "tag" => "Tags",
-                _ => "Notes",
-            };
-            let show_group = i.checked_sub(1).map(|j| items[j].hint.as_str()) != Some(item.hint.as_str());
+            let highlight_bg = theme.highlight_background();
+            let terms = palette::result_highlight_terms(&self.palette_query, &item.label);
+            let excerpt = item.matched_body
+                .and_then(|body| palette::result_excerpt(&self.palette_query, body));
+            let mut result_text = div()
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(px(13.))
+                        .text_color(theme.text())
+                        .child(highlighted_text(&item.label, &terms, highlight_bg)),
+                );
+            let row_height = if excerpt.is_some() { 52. } else { 42. };
+            if let Some((snippet, terms)) = excerpt {
+                result_text = result_text.child(
+                    div()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(px(11.))
+                        .text_color(theme.text_2())
+                        .child(highlighted_text(&snippet, &terms, highlight_bg)),
+                );
+            }
+
             list = list.child(
-                div().flex().flex_col()
-                    .when(show_group, |el| el.child(div().px(px(10.)).pt(px(10.)).pb(px(4.))
-                        .text_size(px(10.)).font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text_3()).child(group)))
-                    .child(div()
+                div()
                     .id(("palette-item", i))
-                    .h(px(42.))
+                    .flex_shrink_0()
+                    .h(px(row_height))
                     .px_3()
                     .flex()
                     .items_center()
@@ -177,24 +192,20 @@ impl InkwellShell {
                             .size(px(16.))
                             .text_color(theme.text_2()),
                     )
+                    .child(result_text)
                     .child(
                         div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .text_ellipsis()
-                            .text_size(px(13.))
-                            .text_color(theme.text())
-                            .child(item.label.clone()),
-                    )
-                    .child(
-                        div()
+                            .flex_shrink_0()
+                            .rounded(px(4.))
+                            .px(px(4.))
                             .text_size(px(11.))
                             .text_color(theme.text_3())
-                            .child(item.hint.clone()),
+                            .when(item.matched_keys, |el| el.bg(highlight_bg).text_color(theme.text()))
+                            .child(item.keys.as_deref().unwrap_or(item.hint).to_owned()),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.activate_item(i, window, cx);
-                    }))),
+                    })),
             );
         }
         // Search row: fixed above the scrollable results.
@@ -209,38 +220,13 @@ impl InkwellShell {
                     .size(px(16.))
                     .text_color(theme.text_2()),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(1.))
-                    .when(query_display == "Search commands, notebooks, tags, notes…", |el| {
-                        el.child(
-                            div()
-                                .w(px(1.5))
-                                .h(px(17.))
-                                .bg(theme.text()),
-                        )
-                    })
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .text_color(if self.palette_query.is_empty() {
-                                theme.text_3()
-                            } else {
-                                theme.text()
-                            })
-                            .child(query_display),
-                    )
-                    .when(!self.palette_query.is_empty(), |el| {
-                        el.child(
-                            div()
-                                .w(px(1.5))
-                                .h(px(17.))
-                                .bg(theme.text()),
-                        )
-                    }),
-            );
+            .child(self.palette_query_cursor.render(
+                &self.palette_query,
+                "Search notes, notebooks, tags, commands, or shortcuts…",
+                true,
+                px(15.),
+                &theme,
+            ));
         // Keyboard hints footer.
         let hints = div()
             .flex_none()
@@ -251,7 +237,7 @@ impl InkwellShell {
             .py(px(10.))
             .text_size(px(11.))
             .text_color(theme.text_3())
-            .child("↑↓ navigate · Enter select · Esc close · type to filter");
+            .child("↑↓ Navigate · Enter Select · Esc Close   |   n Notes · b Notebooks · t Tags · k Shortcuts");
         div()
             .absolute()
             .top(px(0.))
@@ -269,6 +255,7 @@ impl InkwellShell {
                     .child(
                         div()
                             .id("telescope")
+                            .key_context("SearchInput")
                             .track_focus(&self.palette_focus)
                             .on_key_down(cx.listener(Self::palette_key_down))
                             .on_mouse_down_out(cx.listener(|this, _, window, cx| {

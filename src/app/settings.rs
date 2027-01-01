@@ -868,49 +868,19 @@ impl InkwellShell {
                     .into_any_element()
             }
             SettingsTab::Keymap => {
-                let rows: [(&str, &str, &str); 22] = [
-                    ("⌘N", "Ctrl N", "New note"),
-                    ("⌘⇧N", "Ctrl Shift N", "New notebook"),
-                    ("⌘K", "Ctrl K", "Command palette"),
-                    ("⌘T", "Ctrl T", "Template picker"),
-                    ("⌘,", "Ctrl ,", "Settings"),
-                    ("⌘/", "Ctrl /", "Toggle sidebar"),
-                    ("⌘⇧D", "Ctrl Shift D", "Distraction-free"),
-                    ("⌘1 / ⌘2 / ⌘3", "Ctrl 1 / 2 / 3", "All notes / Templates / Trash"),
-                    ("⌃⌘F", "—", "Enter / exit full screen"),
-                    ("⌘⇧F", "Ctrl Shift F", "Focus search"),
-                    ("⌘E", "Ctrl E", "Preview"),
-                    ("⌘P", "Ctrl P", "Split preview"),
-                    ("⌘S", "Ctrl S", "Save workspace"),
-                    ("⌥⌘L", "Ctrl Alt L", "Copy note link"),
-                    ("⌘⇧P", "Ctrl Shift P", "Pin / unpin note"),
-                    ("⌘D", "Ctrl D", "Duplicate note"),
-                    ("⌘⌫", "Ctrl Backspace", "Move to Trash"),
-                    ("⌥⌘⌫", "Ctrl Alt Backspace", "Delete permanently (Trash only)"),
-                    ("⌘A", "Ctrl A", "Select all notes"),
-                    ("⌘← / ⌘→", "Alt + ← / →", "Back / forward"),
-                    ("⌘B / ⌘I / ⌘⇧X", "Ctrl B / I / Shift X", "Bold / italic / strikethrough"),
-                    ("⌘⇧C / ⌥⌘C", "Ctrl Shift C / Alt Ctrl C", "Code / code block"),
-                ];
                 let mut page = div().flex().flex_col().gap(px(14.))
                     .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text()).child("Keyboard shortcuts"))
                     .child(div().text_size(px(12.)).text_color(theme.text_3()).child("Reference for the shortcuts available in Inkwell."));
-                for (title, indices) in [
-                    ("Workspace", vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 19]),
-                    ("Notes", vec![13, 14, 15, 16, 17, 18]),
-                    ("Editor", vec![9, 10, 20, 21]),
-                ] {
+                for &(title, shortcuts) in SHORTCUT_GROUPS {
                     let mut group = div().flex().flex_col().rounded(px(9.)).overflow_hidden()
                         .bg(theme.elevated()).border_1().border_color(theme.border_subtle());
-                    for index in indices {
-                        let (mac, other, action) = rows[index];
-                        let keys = if cfg!(target_os = "macos") { mac } else { other };
+                    for shortcut in shortcuts {
                         group = group.child(div().flex().items_center().justify_between().gap(px(12.))
                             .px(px(12.)).py(px(9.)).border_b_1().border_color(theme.border_subtle())
-                            .child(div().text_size(px(13.)).text_color(theme.text()).child(action))
+                            .child(div().text_size(px(13.)).text_color(theme.text()).child(shortcut.label))
                             .child(div().px(px(7.)).py(px(3.)).rounded(px(5.)).bg(theme.hover())
                                 .border_1().border_color(theme.border()).font_family("Menlo")
-                                .text_size(px(11.)).text_color(theme.text_2()).child(keys)));
+                                .text_size(px(11.)).text_color(theme.text_2()).child(shortcut.display_key())));
                     }
                     page = page.child(div().flex().flex_col().gap(px(7.))
                         .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD)

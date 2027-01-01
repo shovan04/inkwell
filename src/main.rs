@@ -2,6 +2,7 @@
 
 mod data;
 mod editor;
+mod fuzzy_search;
 mod highlight;
 mod persist;
 mod preview;

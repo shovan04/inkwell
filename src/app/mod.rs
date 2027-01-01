@@ -14,6 +14,8 @@ mod markdown;
 mod rich_preview;
 mod editor_view;
 mod overlays;
+mod palette;
+mod search_input;
 mod settings;
 mod shortcuts;
 
@@ -33,6 +35,9 @@ use gpui_platform::application;
 use crate::{data, editor, highlight, preview, search, templates, theme};
 
 use data::{Note, PersistedData, civil_from_days};
+use palette::{PaletteAction, filtered_items};
+use search_input::SearchCursor;
+use shortcuts::SHORTCUT_GROUPS;
 use editor::{EditorConfig, FormatKind, TextEditor};
 use highlight::Span as HighlightSpan;
 use preview::{Block, Inline};
@@ -867,115 +872,6 @@ fn apply_field_deletion(text: &mut String, ks: &gpui::Keystroke) -> bool {
     }
 }
 
-/// A Telescope result.
-#[derive(Debug, Clone)]
-struct PaletteItem {
-    label: String,
-    hint: String,
-    icon: LucideIcon,
-    view: View,
-}
-
-/// Case-insensitive subsequence match (fuzzy).
-fn fuzzy_match(query: &str, text: &str) -> bool {
-    let mut q = query.chars().flat_map(|c| c.to_lowercase());
-    let mut next = q.next();
-    if next.is_none() {
-        return true;
-    }
-    for ch in text.chars().flat_map(|c| c.to_lowercase()) {
-        if Some(ch) == next {
-            next = q.next();
-            if next.is_none() {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn all_palette_items(data: &PersistedData) -> Vec<PaletteItem> {
-    let mut items = Vec::new();
-    items.push(PaletteItem {
-        label: "All Notes".into(),
-        hint: "view".into(),
-        icon: LucideIcon::Inbox,
-        view: View::All,
-    });
-    items.push(PaletteItem {
-        label: "Pinned".into(),
-        hint: "view".into(),
-        icon: LucideIcon::Star,
-        view: View::Pinned,
-    });
-    items.push(PaletteItem {
-        label: "Templates".into(),
-        hint: "view".into(),
-        icon: LucideIcon::LayoutTemplate,
-        view: View::Templates,
-    });
-    items.push(PaletteItem {
-        label: "Trash".into(),
-        hint: "view".into(),
-        icon: LucideIcon::Trash,
-        view: View::Trash,
-    });
-    for nb in &data.notebooks {
-        items.push(PaletteItem {
-            label: nb.name.clone(),
-            hint: "notebook".into(),
-            icon: nb_icon(nb),
-            view: View::Notebook(nb.id.clone()),
-        });
-    }
-    for tag in &data.tags {
-        items.push(PaletteItem {
-            label: format!("#{}", tag.name),
-            hint: "tag".into(),
-            icon: LucideIcon::Tag,
-            view: View::Tag(tag.id.clone()),
-        });
-    }
-    for note in &data.notes {
-        if note.deletedAt.is_none() && !note.isTemplate {
-            items.push(PaletteItem {
-                label: note.title.clone(),
-                hint: "note".into(),
-                icon: LucideIcon::FileText,
-                view: View::Note(note.id.clone()),
-            });
-        }
-    }
-    items
-}
-
-fn filtered_items(data: &PersistedData, query: &str) -> Vec<PaletteItem> {
-    let (prefix, term) = if let Some(rest) = query.strip_prefix("b ") {
-        (Some('b'), rest)
-    } else if let Some(rest) = query.strip_prefix("t ") {
-        (Some('t'), rest)
-    } else if let Some(rest) = query.strip_prefix("n ") {
-        (Some('n'), rest)
-    } else if let Some(rest) = query.strip_prefix("> ") {
-        (Some('>'), rest)
-    } else if let Some(rest) = query.strip_prefix("# ") {
-        (Some('#'), rest)
-    } else {
-        (None, query)
-    };
-    all_palette_items(data)
-        .into_iter()
-        .filter(|it| match prefix {
-            Some('b') => it.hint == "notebook",
-            Some('t') => it.hint == "tag",
-            Some('n') | Some('#') => it.hint == "note",
-            Some('>') => it.hint == "view",
-            _ => true,
-        })
-        .filter(|it| fuzzy_match(term, &it.label))
-        .collect()
-}
-
 /// Flatten notebooks with their depth (root = 0, children = parent+1).
 fn notebook_depths(data: &PersistedData) -> std::collections::HashMap<String, usize> {
     let mut depths = std::collections::HashMap::new();
@@ -1020,6 +916,7 @@ fn code_line_element(
     line_start: usize,
     spans: &[HighlightSpan],
     theme: &Theme,
+    terms: &[String],
 ) -> Div {
     let mut row = div()
         .flex()
@@ -1066,7 +963,9 @@ fn code_line_element(
         ));
     }
     for (text, color) in pieces {
-        row = row.child(div().text_color(color).child(text));
+        row = row.child(div().text_color(color).child(
+            highlighted_text(&text, terms, theme.highlight_background()),
+        ));
     }
     row
 }
@@ -1077,6 +976,7 @@ struct InkwellShell {
     selected_note_id: Option<String>,
     selected_ids: Vec<String>,
     search: String,
+    search_cursor: SearchCursor,
     search_global: bool,
     dialog: Option<DialogState>,
     dialog_name: String,
@@ -1127,6 +1027,8 @@ struct InkwellShell {
     diagram_zoom: HashMap<u64, f32>,
     palette_open: bool,
     palette_query: String,
+    palette_query_cursor: SearchCursor,
+    palette_note_highlights: Vec<String>,
     palette_selected: usize,
     palette_focus: FocusHandle,
     palette_scroll: ScrollHandle,
@@ -1134,6 +1036,7 @@ struct InkwellShell {
     list_focus: FocusHandle,
     find_open: bool,
     find_query: String,
+    find_query_cursor: SearchCursor,
     find_focus: FocusHandle,
     sidebar_scroll: ScrollHandle,
     note_list_scroll: ScrollHandle,
@@ -1318,12 +1221,20 @@ impl InkwellShell {
 
         let mut body_config = EditorConfig::body(theme.clone(), &data.settings);
         body_config.read_only = read_only;
-        let body_editor = cx.new(|cx| TextEditor::new(body_config, body, cx));
+        let body_editor = cx.new(|cx| {
+            let mut editor = TextEditor::new(body_config, body, cx);
+            editor.enable_note_shortcuts();
+            editor
+        });
         let body_focus = body_editor.read(cx).focus_handle_ref().clone();
 
         let mut title_config = EditorConfig::title(theme, Some(body_focus.clone()));
         title_config.read_only = read_only;
-        let title_editor = cx.new(|cx| TextEditor::new(title_config, title, cx));
+        let title_editor = cx.new(|cx| {
+            let mut editor = TextEditor::new(title_config, title, cx);
+            editor.enable_note_shortcuts();
+            editor
+        });
 
         let mut tag_config = EditorConfig::title(theme::find(&data.settings.themeId).unwrap_or_else(|| theme::find("midnight").unwrap()), None);
         tag_config.font_size = px(12.5);
@@ -1382,6 +1293,7 @@ impl InkwellShell {
             selected_note_id,
             selected_ids,
             search: String::new(),
+            search_cursor: SearchCursor::default(),
             search_global: initial_search_global,
             editor_mode,
             distraction_free: false,
@@ -1429,6 +1341,8 @@ impl InkwellShell {
             link_picker_scroll: ScrollHandle::new(),
             palette_open: false,
             palette_query: String::new(),
+            palette_query_cursor: SearchCursor::default(),
+            palette_note_highlights: Vec::new(),
             palette_selected: 0,
             palette_focus,
             palette_scroll: ScrollHandle::new(),
@@ -1436,6 +1350,7 @@ impl InkwellShell {
             list_focus,
             find_open: false,
             find_query: String::new(),
+            find_query_cursor: SearchCursor::default(),
             find_focus,
             sidebar_scroll: ScrollHandle::new(),
             note_list_scroll: ScrollHandle::new(),
@@ -1700,8 +1615,9 @@ impl InkwellShell {
         self.capture_overlay_focus(window, cx);
         self.palette_open = true;
         self.palette_query = query.to_string();
+        self.palette_query_cursor = SearchCursor::default();
         self.palette_selected = 0;
-        self.palette_scroll.scroll_to_item(0);
+        self.palette_scroll.scroll_to_top_of_item(0);
         let focus = self.palette_focus.clone();
         self.focus_after_open(focus, window, cx);
         cx.notify();
@@ -1905,105 +1821,12 @@ impl InkwellShell {
     }
 }
 
-macro_rules! bind_mod {
-    ($cx:expr, $id:expr, $key:literal) => {
-        if cfg!(target_os = "macos") {
-            bind_run($cx, $id, concat!("cmd-", $key));
-        } else {
-            bind_run($cx, $id, concat!("ctrl-", $key));
-        }
-    };
-    ($cx:expr, $id:expr, $key:literal, shift) => {
-        if cfg!(target_os = "macos") {
-            bind_run($cx, $id, concat!("cmd-shift-", $key));
-        } else {
-            bind_run($cx, $id, concat!("ctrl-shift-", $key));
-        }
-    };
-    ($cx:expr, $id:expr, $key:literal, alt) => {
-        if cfg!(target_os = "macos") {
-            bind_run($cx, $id, concat!("cmd-alt-", $key));
-        } else {
-            bind_run($cx, $id, concat!("ctrl-alt-", $key));
-        }
-    };
-    ($cx:expr, $id:expr, $key:literal, shift, alt) => {
-        if cfg!(target_os = "macos") {
-            bind_run($cx, $id, concat!("cmd-shift-alt-", $key));
-        } else {
-            bind_run($cx, $id, concat!("ctrl-shift-alt-", $key));
-        }
-    };
-}
-
-fn bind_run(cx: &mut App, id: ShortcutId, keystroke: &'static str) {
-    cx.bind_keys([KeyBinding::new(keystroke, RunShortcut { id }, None)]);
-}
-
-fn bind_shortcuts(cx: &mut App) {
-    bind_mod!(cx, ShortcutId::NewNote, "n");
-    bind_mod!(cx, ShortcutId::NewNotebook, "n", shift);
-    bind_mod!(cx, ShortcutId::Palette, "k");
-    bind_mod!(cx, ShortcutId::TemplatePicker, "t");
-    bind_mod!(cx, ShortcutId::Settings, ",");
-    bind_mod!(cx, ShortcutId::ToggleSidebar, "/");
-    bind_mod!(cx, ShortcutId::ToggleNoteList, "l", shift);
-    if cfg!(target_os = "macos") {
-        cx.bind_keys([
-            KeyBinding::new("cmd-ctrl-f", RunShortcut { id: ShortcutId::Fullscreen }, None),
-            KeyBinding::new("cmd-ctrl-m", RunShortcut { id: ShortcutId::Minimize }, None),
-            KeyBinding::new("cmd-ctrl-plus", RunShortcut { id: ShortcutId::Zoom }, None),
-        ]);
-    }
-    bind_mod!(cx, ShortcutId::DistractionFree, "d", shift);
-    bind_mod!(cx, ShortcutId::ToggleAppearance, "t", alt);
-    bind_mod!(cx, ShortcutId::AllNotes, "1");
-    bind_mod!(cx, ShortcutId::TemplatesView, "2");
-    bind_mod!(cx, ShortcutId::TrashView, "3");
-    bind_mod!(cx, ShortcutId::SearchFocus, "f", shift);
-    cx.bind_keys([KeyBinding::new("cmd-f", RunShortcut { id: ShortcutId::FindInNote }, None)]);
-    bind_mod!(cx, ShortcutId::SearchGlobal, "f", shift, alt);
-    bind_mod!(cx, ShortcutId::TogglePreview, "e");
-    bind_mod!(cx, ShortcutId::Split, "p");
-    bind_mod!(cx, ShortcutId::Save, "s");
-    bind_mod!(cx, ShortcutId::CopyLink, "l", alt);
-    // Editor formatting (active while the body editor has focus).
-    bind_mod!(cx, ShortcutId::Bold, "b");
-    bind_mod!(cx, ShortcutId::Italic, "i");
-    bind_mod!(cx, ShortcutId::Strike, "x", shift);
-    bind_mod!(cx, ShortcutId::Code, "c", shift);
-    bind_mod!(cx, ShortcutId::CodeBlock, "c", alt);
-    bind_mod!(cx, ShortcutId::Link, "k", shift);
-    bind_mod!(cx, ShortcutId::H1, "1", alt);
-    bind_mod!(cx, ShortcutId::H2, "2", alt);
-    bind_mod!(cx, ShortcutId::H3, "3", alt);
-    bind_mod!(cx, ShortcutId::H4, "4", alt);
-    bind_mod!(cx, ShortcutId::Ul, "8", shift);
-    bind_mod!(cx, ShortcutId::Ol, "7", shift);
-    bind_mod!(cx, ShortcutId::Task, "9", shift);
-    bind_mod!(cx, ShortcutId::Quote, "period", shift);
-    // Note list / browsing (only when not editing).
-    bind_mod!(cx, ShortcutId::Pin, "p", shift);
-    bind_mod!(cx, ShortcutId::Duplicate, "d");
-    // Note deletion shortcuts must never run while a text editor has focus.
-    let (trash_key, delete_key) = if cfg!(target_os = "macos") {
-        ("cmd-backspace", "cmd-alt-backspace")
-    } else {
-        ("ctrl-backspace", "ctrl-alt-backspace")
-    };
-    cx.bind_keys([
-        KeyBinding::new(trash_key, RunShortcut { id: ShortcutId::Trash }, Some("!Editor")),
-        KeyBinding::new(delete_key, RunShortcut { id: ShortcutId::DeletePermanently }, Some("!Editor")),
-    ]);
-    bind_mod!(cx, ShortcutId::SelectAll, "a");
-}
-
 pub(crate) fn run() {
     application()
         .with_assets(LucideAssetSource)
         .run(|cx: &mut App| {
             editor::bind_keys(cx);
-            bind_shortcuts(cx);
+            shortcuts::bind_shortcuts(cx);
             #[cfg(target_os = "macos")]
             {
                 cx.on_action(|_: &Quit, cx| cx.quit());

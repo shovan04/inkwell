@@ -1,5 +1,115 @@
 use super::*;
 
+pub(super) struct Shortcut {
+    pub id: ShortcutId,
+    pub label: &'static str,
+    pub key: &'static str,
+    context: Option<&'static str>,
+}
+
+impl Shortcut {
+    fn binding(&self) -> KeyBinding {
+        KeyBinding::new(self.key, RunShortcut { id: self.id }, self.context)
+    }
+
+    pub fn display_key(&self) -> String {
+        self.key
+            .split('-')
+            .map(|part| match part {
+                "cmd" => "Cmd".into(),
+                "ctrl" => "Ctrl".into(),
+                "alt" if cfg!(target_os = "macos") => "Option".into(),
+                "alt" => "Alt".into(),
+                "shift" => "Shift".into(),
+                "backspace" => "Backspace".into(),
+                "period" => ".".into(),
+                "plus" => "+".into(),
+                _ => part.to_uppercase(),
+            })
+            .collect::<Vec<_>>()
+            .join("+")
+    }
+}
+
+macro_rules! shortcut {
+    ($id:ident, $label:literal, $mac:literal, $other:literal) => {
+        Shortcut {
+            id: ShortcutId::$id,
+            label: $label,
+            key: if cfg!(target_os = "macos") { $mac } else { $other },
+            context: None,
+        }
+    };
+    ($id:ident, $label:literal, $mac:literal, $other:literal, $context:literal) => {
+        Shortcut {
+            context: Some($context),
+            ..shortcut!($id, $label, $mac, $other)
+        }
+    };
+}
+
+pub(super) const PALETTE_SHORTCUT: Shortcut =
+    shortcut!(Palette, "Global command palette", "cmd-shift-p", "ctrl-shift-p");
+
+pub(super) const SHORTCUT_GROUPS: &[(&str, &[Shortcut])] = &[
+    ("Workspace", &[
+        shortcut!(NewNote, "New note", "cmd-n", "ctrl-n"),
+        shortcut!(NewNotebook, "New notebook", "cmd-shift-n", "ctrl-shift-n"),
+        PALETTE_SHORTCUT,
+        shortcut!(TemplatePicker, "Open template picker", "cmd-t", "ctrl-t"),
+        shortcut!(Settings, "Open settings", "cmd-,", "ctrl-,"),
+        shortcut!(ToggleSidebar, "Toggle sidebar", "cmd-/", "ctrl-/"),
+        shortcut!(ToggleNoteList, "Toggle note list", "cmd-shift-l", "ctrl-shift-l"),
+        shortcut!(DistractionFree, "Toggle distraction-free mode", "cmd-shift-d", "ctrl-shift-d"),
+        shortcut!(ToggleAppearance, "Toggle light or dark appearance", "cmd-shift-y", "ctrl-shift-y"),
+        shortcut!(AllNotes, "Show all notes", "cmd-1", "ctrl-1"),
+        shortcut!(TemplatesView, "Show templates", "cmd-2", "ctrl-2"),
+        shortcut!(TrashView, "Show Trash", "cmd-3", "ctrl-3"),
+        shortcut!(SearchFocus, "Focus note list search", "cmd-shift-f", "ctrl-shift-f"),
+        shortcut!(SearchGlobal, "Toggle global note list search", "cmd-shift-alt-f", "ctrl-shift-alt-f"),
+        shortcut!(Save, "Save workspace", "cmd-s", "ctrl-s"),
+    ]),
+    ("Notes", &[
+        shortcut!(Pin, "Toggle pin or unpin note", "cmd-k", "ctrl-k"),
+        shortcut!(CopyLink, "Copy note link", "cmd-shift-o", "ctrl-shift-o"),
+        shortcut!(Duplicate, "Duplicate note", "cmd-d", "ctrl-d"),
+        shortcut!(Trash, "Move to Trash", "cmd-backspace", "ctrl-backspace", "NoteEditor || (!Editor && !SearchInput)"),
+        shortcut!(DeletePermanently, "Delete selected notes permanently (Trash only)", "cmd-shift-backspace", "ctrl-shift-backspace", "!Editor && !SearchInput"),
+        shortcut!(SelectAll, "Select all notes", "cmd-a", "ctrl-a"),
+    ]),
+    ("Editor", &[
+        shortcut!(FindInNote, "Find in note", "cmd-f", "ctrl-f"),
+        shortcut!(TogglePreview, "Toggle preview", "cmd-e", "ctrl-e"),
+        shortcut!(Split, "Toggle split preview", "cmd-shift-e", "ctrl-shift-e"),
+        shortcut!(Bold, "Bold", "cmd-b", "ctrl-b"),
+        shortcut!(Italic, "Italic", "cmd-i", "ctrl-i"),
+        shortcut!(Strike, "Strikethrough", "cmd-shift-x", "ctrl-shift-x"),
+        shortcut!(Code, "Inline code", "cmd-shift-c", "ctrl-shift-c"),
+        shortcut!(CodeBlock, "Code block", "cmd-alt-c", "ctrl-alt-c"),
+        shortcut!(Link, "Insert link", "cmd-shift-k", "ctrl-shift-k"),
+        shortcut!(H1, "Heading 1", "cmd-alt-1", "ctrl-alt-1"),
+        shortcut!(H2, "Heading 2", "cmd-alt-2", "ctrl-alt-2"),
+        shortcut!(H3, "Heading 3", "cmd-alt-3", "ctrl-alt-3"),
+        shortcut!(H4, "Heading 4", "cmd-alt-4", "ctrl-alt-4"),
+        shortcut!(Ul, "Bullet list", "cmd-shift-8", "ctrl-shift-8"),
+        shortcut!(Ol, "Numbered list", "cmd-shift-7", "ctrl-shift-7"),
+        shortcut!(Task, "Task list", "cmd-shift-9", "ctrl-shift-9"),
+        shortcut!(Quote, "Blockquote", "cmd-shift-period", "ctrl-shift-period"),
+    ]),
+    #[cfg(target_os = "macos")]
+    ("Window", &[
+        shortcut!(Fullscreen, "Toggle full screen", "cmd-ctrl-f", ""),
+        shortcut!(Minimize, "Minimize window", "cmd-ctrl-m", ""),
+        shortcut!(Zoom, "Zoom window", "cmd-ctrl-plus", ""),
+    ]),
+];
+
+pub(super) fn bind_shortcuts(cx: &mut App) {
+    cx.bind_keys(SHORTCUT_GROUPS.iter().flat_map(|(_, shortcuts)| {
+        shortcuts.iter().map(Shortcut::binding)
+    }));
+}
+
 impl InkwellShell {
     pub(super) fn run_shortcut(
         &mut self,
@@ -7,10 +117,11 @@ impl InkwellShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if id == ShortcutId::Palette {
+            self.toggle_palette(&TogglePalette, window, cx);
+            return;
+        }
         if self.palette_open {
-            if id == ShortcutId::Palette {
-                self.toggle_palette(&TogglePalette, window, cx);
-            }
             return;
         }
         if self.dialog.is_some()
@@ -36,6 +147,7 @@ impl InkwellShell {
         let text_focused = in_body
             || in_title
             || self.search_focus.is_focused(window)
+            || self.find_focus.is_focused(window)
             || self.dialog_focus.is_focused(window)
             || self.tag_editor.read(cx).is_focused(window)
             || self.palette_focus.is_focused(window)
@@ -180,13 +292,8 @@ impl InkwellShell {
                 }
             }
             ShortcutId::Pin => {
-                if not_editable {
-                    if let Some(note) = self.selected_note().cloned()
-                        && note.deletedAt.is_none()
-                        && !note.isTemplate
-                    {
-                        self.toggle_pin(cx);
-                    }
+                if self.selected_note().is_some_and(|note| !note.isTemplate) {
+                    self.toggle_pin(cx);
                 }
             }
             ShortcutId::Duplicate => {
@@ -199,13 +306,8 @@ impl InkwellShell {
                 }
             }
             ShortcutId::Trash => {
-                if not_editable {
-                    if let Some(note) = self.selected_note()
-                        && note.deletedAt.is_none()
-                        && !note.isTemplate
-                    {
-                        self.trash_selected(window, cx);
-                    }
+                if not_editable || in_body || in_title {
+                    self.trash_selected(window, cx);
                 }
             }
             ShortcutId::DeletePermanently => {
@@ -235,6 +337,34 @@ impl InkwellShell {
                     self.select_all_visible(window, cx);
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trash_shortcut_wins_in_the_note_editor_and_spares_search_and_other_editors() {
+        let shortcut = SHORTCUT_GROUPS.iter().flat_map(|(_, group)| *group)
+            .find(|shortcut| shortcut.id == ShortcutId::Trash).unwrap();
+        let key = gpui::Keystroke::parse(shortcut.key).unwrap();
+        let mut keymap = gpui::Keymap::default();
+        keymap.add_bindings(editor::key_bindings());
+        keymap.add_bindings([shortcut.binding()]);
+
+        for context in ["Editor NoteEditor", "NoteList"] {
+            let stack = [gpui::KeyContext::parse(context).unwrap()];
+            let (bindings, _) = keymap.bindings_for_input(std::slice::from_ref(&key), &stack);
+            assert!(bindings[0].action().partial_eq(&RunShortcut { id: ShortcutId::Trash }));
+        }
+        for context in ["Editor", "SearchInput"] {
+            let stack = [gpui::KeyContext::parse(context).unwrap()];
+            let (bindings, _) = keymap.bindings_for_input(std::slice::from_ref(&key), &stack);
+            assert!(bindings.first().is_none_or(|binding| {
+                !binding.action().partial_eq(&RunShortcut { id: ShortcutId::Trash })
+            }));
         }
     }
 }

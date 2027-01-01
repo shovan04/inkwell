@@ -121,6 +121,8 @@ impl InkwellShell {
             });
         }
 
+        let ranges = search::highlight_ranges(&text, &self.palette_note_highlights);
+        let runs = editor::highlight_search_runs(runs, &ranges, 0, theme.highlight_background());
         let styled = StyledText::new(text).with_runs(runs);
         let row = div().w_full().min_w(px(0.)).text_size(size).line_height(relative(1.5));
         if links.is_empty() {
@@ -209,7 +211,7 @@ impl InkwellShell {
             .flex()
             .flex_col()
             .children(lines.iter().map(|(start, line)| {
-                code_line_element(line, *start, &spans, theme)
+                code_line_element(line, *start, &spans, theme, &self.palette_note_highlights)
             }));
         if lines.is_empty() {
             // Keep an empty code block visually sized.

@@ -94,6 +94,26 @@ pub struct PersistedData {
     pub settings: Settings,
 }
 
+/// Soft-delete live notes and return the IDs that changed.
+pub fn move_notes_to_trash(
+    data: &mut PersistedData,
+    ids: impl IntoIterator<Item = String>,
+    timestamp: i64,
+) -> std::collections::HashSet<String> {
+    let requested: std::collections::HashSet<_> = ids.into_iter().collect();
+    let mut moved = std::collections::HashSet::new();
+    for note in &mut data.notes {
+        if note.deletedAt.is_none() && !note.isTemplate && requested.contains(&note.id) {
+            note.deletedAt = Some(timestamp);
+            note.trashedFromBookId = Some(note.bookId.clone());
+            note.pinned = false;
+            note.updatedAt = timestamp;
+            moved.insert(note.id.clone());
+        }
+    }
+    moved
+}
+
 /// Remove only requested notes that are already in Trash.
 pub fn delete_trashed_notes(data: &mut PersistedData, requested: &std::collections::HashSet<String>) -> usize {
     let before = data.notes.len();
@@ -104,6 +124,23 @@ pub fn delete_trashed_notes(data: &mut PersistedData, requested: &std::collectio
 #[cfg(test)]
 mod deletion_tests {
     use super::*;
+
+    #[test]
+    fn moving_a_note_to_trash_preserves_its_contents_and_restore_location() {
+        let mut data = seed_data();
+        let original = data.notes.iter_mut().find(|note| {
+            note.deletedAt.is_none() && !note.isTemplate
+        }).unwrap();
+        original.pinned = true;
+        let original = original.clone();
+        assert_eq!(move_notes_to_trash(&mut data, [original.id.clone()], 42).len(), 1);
+        let note = data.notes.iter().find(|note| note.id == original.id).unwrap();
+        assert_eq!(note.deletedAt, Some(42));
+        assert_eq!(note.trashedFromBookId.as_deref(), Some(original.bookId.as_str()));
+        assert_eq!(note.body, original.body);
+        assert!(!note.pinned);
+        assert!(move_notes_to_trash(&mut data, [original.id], 43).is_empty());
+    }
 
     #[test]
     fn permanent_deletion_only_removes_requested_trashed_notes() {

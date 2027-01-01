@@ -111,9 +111,7 @@ impl InkwellShell {
         note_items.push(
             MenuItem::action(
                 if pinned { "Unpin" } else { "Pin" },
-                note_action(MenuAction::TogglePin(
-                    primary_id.clone().unwrap_or_default(),
-                )),
+                RunShortcut { id: ShortcutId::Pin },
             )
             .disabled(note_disabled),
         );
@@ -191,6 +189,12 @@ impl InkwellShell {
         let note_menu = Menu::new("Note").items(note_items);
 
         let view_items = [
+            MenuItem::action(
+                "Global Command Palette",
+                RunShortcut { id: ShortcutId::Palette },
+            )
+            .disabled(self.dialog.is_some()),
+            MenuItem::separator(),
             MenuItem::action(
                 "Toggle Sidebar",
                 RunShortcut {

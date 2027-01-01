@@ -25,6 +25,7 @@ use gpui::{
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::data::Settings;
+use crate::fuzzy_search;
 use crate::highlight::{Span, SyntaxKind, highlight_markdown};
 use crate::theme::Theme;
 
@@ -67,15 +68,19 @@ actions!(
 
 /// Key bindings for the editor. Context `Editor` limits them to focused editors.
 pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys(key_bindings());
+}
+
+pub(crate) fn key_bindings() -> impl IntoIterator<Item = KeyBinding> {
     let ctx = Some("Editor");
-    let bindings = [
+    [
         KeyBinding::new("backspace", Backspace, ctx),
         KeyBinding::new("delete", Delete, ctx),
         KeyBinding::new("alt-backspace", DeleteWordBackward, ctx),
         KeyBinding::new("alt-delete", DeleteWordForward, ctx),
-        KeyBinding::new("ctrl-backspace", DeleteWordBackward, ctx),
+        KeyBinding::new("ctrl-backspace", DeleteWordBackward, Some(if cfg!(target_os = "macos") { "Editor" } else { "Editor && !NoteEditor" })),
         KeyBinding::new("ctrl-delete", DeleteWordForward, ctx),
-        KeyBinding::new("cmd-backspace", DeleteLineBackward, ctx),
+        KeyBinding::new("cmd-backspace", DeleteLineBackward, Some("Editor && !NoteEditor")),
         KeyBinding::new("cmd-delete", DeleteLineForward, ctx),
         KeyBinding::new("cmd-alt-backspace", DeleteWordBackward, ctx),
         KeyBinding::new("cmd-alt-delete", DeleteWordForward, ctx),
@@ -111,8 +116,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-y", Redo, ctx),
         KeyBinding::new("enter", Newline, Some("Editor && !TagPicker")),
         KeyBinding::new("tab", InsertTab, ctx),
-    ];
-    cx.bind_keys(bindings);
+    ]
 }
 
 #[derive(Clone)]
@@ -328,6 +332,9 @@ fn word_range_at(text: &str, index: usize) -> Range<usize> {
 }
 
 pub struct TextEditor {
+    note_editor: bool,
+    search_highlights: Vec<String>,
+    search_ranges: Vec<(usize, usize)>,
     cursor_visible: bool,
     blink_task: Option<gpui::Task<()>>,
     focus_handle: FocusHandle,
@@ -353,6 +360,9 @@ impl TextEditor {
         let content = normalize_newlines(&initial.into());
         Self {
             focus_handle,
+            note_editor: false,
+            search_highlights: Vec::new(),
+            search_ranges: Vec::new(),
             cursor_visible: true,
             blink_task: None,
             config,
@@ -417,6 +427,7 @@ impl TextEditor {
         self.cached_height = None;
         self.desired_col = None;
         self.horizontal_scroll = px(0.);
+        self.refresh_search_ranges();
         self.revision = self.revision.wrapping_add(1);
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
@@ -458,30 +469,43 @@ impl TextEditor {
         self.config.next_focus = next;
     }
 
+    pub fn enable_note_shortcuts(&mut self) {
+        self.note_editor = true;
+    }
+
+    pub fn set_search_highlights(
+        &mut self,
+        terms: &[String],
+        reveal_first: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.search_highlights == terms && !reveal_first {
+            return;
+        }
+        self.search_highlights = terms.to_vec();
+        self.refresh_search_ranges();
+        if reveal_first && let Some(&(start, _)) = self.search_ranges.first() {
+            self.move_to(start, window, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn refresh_search_ranges(&mut self) {
+        self.search_ranges = crate::search::highlight_ranges(&self.content, &self.search_highlights);
+    }
+
     pub fn find_next(&mut self, query: &str, window: &Window, cx: &mut Context<Self>) -> bool {
-        let needle = query.to_lowercase();
-        if needle.is_empty() {
+        let Some(range) = fuzzy_search::find_next(&self.content, query, self.cursor_offset()) else {
             return false;
-        }
-        let content = self.content.clone();
-        let lower = content.to_lowercase();
-        let mut from = self.cursor_offset().min(content.len());
-        loop {
-            if let Some(rel) = lower[from..].find(&needle) {
-                let start = from + rel;
-                let end = (start + needle.len()).min(content.len());
-                self.selected_range = start..end;
-                self.selection_reversed = false;
-                self.desired_col = None;
-                window.notify_text_selection_changed(&self.focus_handle);
-                cx.notify();
-                return true;
-            }
-            if from == 0 {
-                return false;
-            }
-            from = 0;
-        }
+        };
+        self.selected_range = range;
+        self.selection_reversed = false;
+        self.desired_col = None;
+        window.notify_text_selection_changed(&self.focus_handle);
+        cx.notify();
+        true
     }
 
     pub fn selection(&self) -> Range<usize> {
@@ -537,6 +561,7 @@ impl TextEditor {
         self.desired_col = None;
         // Keep the last measured wrapped height until the next paint. Clearing it
         // collapses the scroll content to the logical line count on every edit.
+        self.refresh_search_ranges();
         self.revision = self.revision.wrapping_add(1);
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
@@ -1079,6 +1104,7 @@ impl TextEditor {
         self.desired_col = None;
         // Keep the last measured wrapped height until the next paint. Clearing it
         // collapses the scroll content to the logical line count on every edit.
+        self.refresh_search_ranges();
         self.revision = self.revision.wrapping_add(1);
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
@@ -1103,6 +1129,7 @@ impl TextEditor {
         self.desired_col = None;
         // Keep the last measured wrapped height until the next paint. Clearing it
         // collapses the scroll content to the logical line count on every edit.
+        self.refresh_search_ranges();
         self.revision = self.revision.wrapping_add(1);
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
@@ -1787,7 +1814,7 @@ impl Render for TextEditor {
             self.cursor_visible = true;
         }
         div()
-            .key_context("Editor")
+            .key_context(if self.note_editor { "Editor NoteEditor" } else { "Editor" })
             .track_focus(&self.focus_handle)
             .cursor(CursorStyle::IBeam)
             .w_full()
@@ -1957,6 +1984,44 @@ fn build_runs(
     runs
 }
 
+/// Overlay a search background without replacing the font or syntax colors.
+pub(crate) fn highlight_search_runs(
+    runs: Vec<TextRun>,
+    ranges: &[(usize, usize)],
+    offset: usize,
+    background: gpui::Rgba,
+) -> Vec<TextRun> {
+    if ranges.is_empty() {
+        return runs;
+    }
+
+    let mut result = Vec::new();
+    let mut cursor = offset;
+    let first_range = ranges.partition_point(|&(_, end)| end <= offset);
+    let mut matches = ranges[first_range..].iter().peekable();
+
+    for run in runs {
+        let end = cursor + run.len;
+        while cursor < end {
+            while matches.peek().is_some_and(|&&(_, stop)| stop <= cursor) {
+                matches.next();
+            }
+            let (next, highlighted) = match matches.peek() {
+                Some(&&(start, stop)) if start <= cursor => (end.min(stop), true),
+                Some(&&(start, _)) => (end.min(start), false),
+                None => (end, false),
+            };
+            result.push(TextRun {
+                len: next - cursor,
+                background_color: if highlighted { Some(background.into()) } else { run.background_color },
+                ..run.clone()
+            });
+            cursor = next;
+        }
+    }
+    result
+}
+
 fn line_pos_for_local(line: &LayoutLine, local: usize, line_height: Pixels) -> Point<Pixels> {
     let clamped = local.min(line.text_len);
     line.wrapped
@@ -2034,7 +2099,12 @@ impl Element for EditorElement {
 
         for line_text in content.split('\n') {
             let line_start = offset;
-            let runs = build_runs(line_text, line_start, &spans, config);
+            let runs = highlight_search_runs(
+                build_runs(line_text, line_start, &spans, config),
+                &editor.search_ranges,
+                line_start,
+                theme.highlight_background(),
+            );
             let shared: SharedString = line_text.to_string().into();
             let mut shaped = window
                 .text_system()

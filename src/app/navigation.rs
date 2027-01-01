@@ -118,6 +118,7 @@ impl InkwellShell {
 
     pub(super) fn set_search(&mut self, value: String, cx: &mut Context<Self>) {
         self.search = value;
+        self.search_cursor = SearchCursor::default();
         self.selected_ids = self.selected_note_id.iter().cloned().collect();
         cx.notify();
     }
@@ -129,12 +130,6 @@ impl InkwellShell {
         cx: &mut Context<Self>,
     ) {
         let ks = &event.keystroke;
-        if apply_field_deletion(&mut self.search, ks) {
-            self.selected_ids = self.selected_note_id.iter().cloned().collect();
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
         match ks.key.as_str() {
             "escape" => {
                 if !self.search.is_empty() {
@@ -147,31 +142,23 @@ impl InkwellShell {
             "enter" | "return" | "\r" | "down" => {
                 if let Some(id) = self.visible_notes().first().map(|n| n.id.clone()) {
                     self.select_note(Some(id), window, cx);
+                    window.focus(&self.list_focus, cx);
                 }
             }
+            "up" => {}
             _ => {
-                let command = ks.modifiers.platform || ks.modifiers.control;
-                if command && ks.key == "v" {
-                    if let Some(text) =
-                        cx.read_from_clipboard().and_then(|item| item.text())
-                    {
-                        let clean = text.replace(['\n', '\r'], " ");
-                        self.search.push_str(&clean);
-                        self.selected_ids = self.selected_note_id.iter().cloned().collect();
-                        cx.notify();
-                    }
+                let Some(changed) = self.search_cursor.handle(&mut self.search, ks, || {
+                    cx.read_from_clipboard().and_then(|item| item.text())
+                }) else {
                     return;
-                }
-                if command || ks.modifiers.alt {
-                    return;
-                }
-                if let Some(text) = &ks.key_char {
-                    self.search.push_str(text);
+                };
+                if changed {
                     self.selected_ids = self.selected_note_id.iter().cloned().collect();
-                    cx.notify();
                 }
+                cx.notify();
             }
         }
+        cx.stop_propagation();
     }
 
     pub(super) fn search_cut(&mut self, cx: &mut Context<Self>) {
@@ -189,7 +176,7 @@ impl InkwellShell {
     pub(super) fn search_paste(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             let clean = text.replace(['\n', '\r'], " ");
-            self.search.push_str(&clean);
+            self.search_cursor.insert(&mut self.search, &clean);
             self.selected_ids = self.selected_note_id.iter().cloned().collect();
             cx.notify();
         }
@@ -201,19 +188,14 @@ impl InkwellShell {
     }
 
     pub(super) fn toggle_palette(&mut self, _: &TogglePalette, window: &mut Window, cx: &mut Context<Self>) {
-        self.link_picker_open = false;
-        self.settings_open = false;
         if self.palette_open {
             self.close_palette(window, cx);
-        } else {
-            self.capture_overlay_focus(window, cx);
-            self.palette_open = true;
-            self.palette_query.clear();
-            self.palette_selected = 0;
-            self.palette_scroll.scroll_to_item(0);
-            let focus = self.palette_focus.clone();
-            self.focus_after_open(focus, window, cx);
-            cx.notify();
+        } else if self.dialog.is_none() {
+            self.link_picker_open = false;
+            self.template_picker_open = false;
+            self.settings_open = false;
+            self.menu = None;
+            self.open_palette_with_query("", window, cx);
         }
     }
 
@@ -245,18 +227,36 @@ impl InkwellShell {
 
     pub(super) fn activate_item(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let items = filtered_items(&self.data, &self.palette_query);
-        if let Some(item) = items.get(index) {
-            let view = item.view.clone();
-            self.close_palette(window, cx);
-            match view {
-                View::Note(id) => {
-                    self.view = View::All;
-                    self.select_note(Some(id), window, cx);
+        let Some(action) = items.into_iter().nth(index).map(|item| item.action) else {
+            return;
+        };
+        let query = std::mem::take(&mut self.palette_query);
+        self.close_palette(window, cx);
+        match action {
+            PaletteAction::Note(id) => {
+                self.data.settings.workspaceId = None;
+                self.view = View::All;
+                self.search.clear();
+                self.search_global = true;
+                self.select_note(Some(id), window, cx);
+                if let Some(note) = self.selected_note() {
+                    self.palette_note_highlights =
+                        palette::note_highlight_terms(&query, &note.title, &note.body);
+                    self.title_editor.update(cx, |editor, cx| {
+                        editor.set_search_highlights(&self.palette_note_highlights, false, window, cx);
+                    });
+                    self.body_editor.update(cx, |editor, cx| {
+                        editor.set_search_highlights(&self.palette_note_highlights, true, window, cx);
+                    });
+                    self.caret_scroll_pending = !self.palette_note_highlights.is_empty();
                 }
-                other => {
-                    self.view = other;
-                    self.persist();
-                    cx.notify();
+            }
+            PaletteAction::View(view) => self.set_view(view, window, cx),
+            PaletteAction::Shortcut(ShortcutId::Trash) => self.trash_selected(window, cx),
+            PaletteAction::Shortcut(id) => {
+                if id != ShortcutId::Palette {
+                    self.restore_overlay_focus_if_pending(window, cx);
+                    self.run_shortcut(id, window, cx);
                 }
             }
         }
@@ -300,47 +300,34 @@ impl InkwellShell {
         cx: &mut Context<Self>,
     ) {
         let ks = &event.keystroke;
-        if apply_field_deletion(&mut self.palette_query, ks) {
-            self.palette_selected = 0;
-            self.palette_scroll.scroll_to_item(0);
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
         match ks.key.as_str() {
-            "escape" => {
-                self.close_palette(window, cx);
-            }
-            "enter" | "return" | "\r" => {
-                self.activate_item(self.palette_selected, window, cx);
-            }
+            "escape" => self.close_palette(window, cx),
+            "enter" | "return" | "\r" => self.activate_item(self.palette_selected, window, cx),
             "up" => {
-                if self.palette_selected > 0 {
-                    self.palette_selected -= 1;
-                }
+                self.palette_selected = self.palette_selected.saturating_sub(1);
                 self.palette_scroll.scroll_to_item(self.palette_selected);
                 cx.notify();
             }
             "down" => {
                 let n = filtered_items(&self.data, &self.palette_query).len();
-                if self.palette_selected + 1 < n {
-                    self.palette_selected += 1;
-                }
+                self.palette_selected = (self.palette_selected + 1).min(n.saturating_sub(1));
                 self.palette_scroll.scroll_to_item(self.palette_selected);
                 cx.notify();
             }
             _ => {
-                if ks.modifiers.platform || ks.modifiers.control || ks.modifiers.alt {
+                let Some(changed) = self.palette_query_cursor.handle(&mut self.palette_query, ks, || {
+                    cx.read_from_clipboard().and_then(|item| item.text())
+                }) else {
                     return;
-                }
-                if let Some(text) = &ks.key_char {
-                    self.palette_query.push_str(text);
+                };
+                if changed {
                     self.palette_selected = 0;
-                    self.palette_scroll.scroll_to_item(0);
-                    cx.notify();
+                    self.palette_scroll.scroll_to_top_of_item(0);
                 }
+                cx.notify();
             }
         }
+        cx.stop_propagation();
     }
 
     // ---- sidebar / list ----

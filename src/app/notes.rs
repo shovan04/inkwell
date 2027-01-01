@@ -108,6 +108,7 @@ impl InkwellShell {
     /// Load a note into the editor without changing the multi-selection.
     pub(super) fn load_note(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.selected_note_id = id.clone();
+        self.palette_note_highlights.clear();
         let theme = self.current_theme();
         let (title, body, read_only) = match id
             .as_ref()
@@ -134,12 +135,14 @@ impl InkwellShell {
         body_config.read_only = read_only;
         self.body_editor.update(cx, |ed, cx| {
             ed.set_config(body_config, cx);
+            ed.set_search_highlights(&[], false, window, cx);
             ed.set_content(&body, window, cx);
         });
         let mut title_config = EditorConfig::title(theme, Some(body_focus.clone()));
         title_config.read_only = read_only;
         self.title_editor.update(cx, |ed, cx| {
             ed.set_config(title_config, cx);
+            ed.set_search_highlights(&[], false, window, cx);
             ed.set_content(&title, window, cx);
         });
         self.preview_cache = None;
@@ -418,31 +421,15 @@ impl InkwellShell {
     }
 
     pub(super) fn trash_notes(&mut self, ids: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let id_set: HashSet<String> = ids
-            .into_iter()
-            .filter(|id| {
-                self.data
-                    .notes
-                    .iter()
-                    .any(|n| &n.id == id && n.deletedAt.is_none() && !n.isTemplate)
-            })
-            .collect();
-        if id_set.is_empty() {
-            return;
-        }
         let visible_before: Vec<String> = self
             .visible_notes()
             .iter()
             .map(|n| n.id.clone())
             .collect();
         let ts = now_ms();
-        for note in &mut self.data.notes {
-            if id_set.contains(&note.id) {
-                note.deletedAt = Some(ts);
-                note.trashedFromBookId = Some(note.bookId.clone());
-                note.pinned = false;
-                note.updatedAt = ts;
-            }
+        let id_set = data::move_notes_to_trash(&mut self.data, ids, ts);
+        if id_set.is_empty() {
+            return;
         }
         let mut next_selected = self.selected_note_id.clone();
         let mut next_ids: Vec<String> = self
@@ -471,7 +458,11 @@ impl InkwellShell {
         }
         self.persist();
         if selection_changed {
+            let keep_list_focus = self.list_focus.is_focused(window);
             self.select_note(next_selected, window, cx);
+            if keep_list_focus {
+                window.focus(&self.list_focus, cx);
+            }
         } else {
             if next_ids.is_empty() {
                 next_ids = self.selected_note_id.iter().cloned().collect();

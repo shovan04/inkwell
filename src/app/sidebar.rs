@@ -601,11 +601,25 @@ impl InkwellShell {
                     .when(show_window_chrome, |brand| brand.relative().top(px(4.)))
                     .when(!show_window_chrome, |brand| brand.pt(px(6.)))
                     .child(
-                        gpui::svg()
-                            .data(include_bytes!("../../resources/InkWell-logo.svg"))
+                        div()
+                            .relative()
                             .w(px(135.))
                             .h(px(48.))
-                            .text_color(theme.text()),
+                            .child(
+                                gpui::svg()
+                                    .data(include_bytes!("../../resources/InkWell-wordmark.svg"))
+                                    .size_full()
+                                    .text_color(theme.text()),
+                            )
+                            .child(
+                                gpui::svg()
+                                    .data(include_bytes!("../../resources/InkWell-logo.svg"))
+                                    .absolute()
+                                    .top(px(0.))
+                                    .left(px(0.))
+                                    .size_full()
+                                    .text_color(theme.accent),
+                            ),
                     ),
             )
             .child(nav)

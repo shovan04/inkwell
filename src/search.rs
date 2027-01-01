@@ -364,21 +364,9 @@ pub fn excerpt_around(text: &str, terms: &[String], radius: usize) -> String {
     if text.is_empty() {
         return String::new();
     }
-    let lower = text.to_lowercase();
-    let mut idx: Option<usize> = None;
-    for t in terms {
-        if t.is_empty() {
-            continue;
-        }
-        if let Some(i) = lower.find(&t.to_lowercase())
-            && idx.map(|cur| i < cur).unwrap_or(true)
-        {
-            idx = Some(i);
-        }
-    }
     let char_len = text.chars().count();
     let limit = radius * 2 + 30;
-    let Some(idx) = idx else {
+    let Some((match_start, match_end)) = highlight_ranges(text, terms).into_iter().next() else {
         if char_len > limit {
             let cut = char_at(text, radius * 2 + 20);
             return format!("{}…", cut.trim_end());
@@ -388,10 +376,8 @@ pub fn excerpt_around(text: &str, terms: &[String], radius: usize) -> String {
     if char_len <= limit {
         return text.to_string();
     }
-    let idx_chars = text[..idx].chars().count();
-    let term_chars = terms.first().map(|t| t.chars().count()).unwrap_or(0);
-    let start = idx_chars.saturating_sub(radius);
-    let end = (idx_chars + radius + term_chars).min(char_len);
+    let start = text[..match_start].chars().count().saturating_sub(radius);
+    let end = (text[..match_end].chars().count() + radius).min(char_len);
     let slice: String = text.chars().skip(start).take(end - start).collect();
     let mut out = String::new();
     if start > 0 {
@@ -426,13 +412,13 @@ pub fn highlight_ranges(text: &str, terms: &[String]) -> Vec<(usize, usize)> {
     if clean.is_empty() || text.is_empty() {
         return Vec::new();
     }
+    let clean: Vec<Vec<char>> = clean.into_iter().map(|term| term.chars().collect()).collect();
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let mut ranges: Vec<(usize, usize)> = Vec::new();
     let mut i = 0usize;
     while i < chars.len() {
         let mut matched: Option<usize> = None;
-        for term in &clean {
-            let term_chars: Vec<char> = term.chars().collect();
+        for term_chars in &clean {
             if i + term_chars.len() > chars.len() {
                 continue;
             }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::fuzzy_search;
 
 impl InkwellShell {
     pub(super) fn render_empty_editor(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -107,7 +108,7 @@ impl InkwellShell {
                                     .rounded(px(4.))
                                     .bg(theme.hover_strong())
                                     .text_size(px(10.5))
-                                    .child("⌘K"),
+                                    .child(super::shortcuts::PALETTE_SHORTCUT.display_key()),
                             )
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.toggle_palette(&TogglePalette, window, cx);
@@ -866,7 +867,7 @@ impl InkwellShell {
         section = section.child(status);
 
         if self.find_open {
-            section = section.child(self.render_find_bar(&note, &theme, cx));
+            section = section.child(self.render_find_bar(&note, &theme, window, cx));
         }
 
         section.into_any_element()
@@ -894,9 +895,10 @@ impl InkwellShell {
             }
         };
         self.find_query = initial.filter(|q| !q.is_empty()).unwrap_or_default();
+        self.find_query_cursor = SearchCursor::default();
         self.find_open = true;
         let focus = self.find_focus.clone();
-        window.focus(&focus, cx);
+        self.focus_after_open(focus, window, cx);
         if !self.find_query.is_empty() {
             self.run_find(window, cx);
         }
@@ -932,53 +934,33 @@ impl InkwellShell {
                 self.run_find(window, cx);
                 cx.stop_propagation();
             }
-            "backspace" | "delete" => {
-                self.find_query.pop();
-                self.run_find(window, cx);
+            "up" | "down" => cx.stop_propagation(),
+            _ => {
+                let Some(changed) = self.find_query_cursor.handle(&mut self.find_query, ks, || {
+                    cx.read_from_clipboard().and_then(|item| item.text())
+                }) else {
+                    return;
+                };
+                if changed {
+                    self.run_find(window, cx);
+                }
                 cx.notify();
                 cx.stop_propagation();
-            }
-            _ => {
-                let command = ks.modifiers.platform || ks.modifiers.control;
-                if command || ks.modifiers.alt {
-                    return;
-                }
-                if let Some(text) = &ks.key_char {
-                    self.find_query.push_str(text);
-                    self.run_find(window, cx);
-                    cx.notify();
-                    cx.stop_propagation();
-                }
             }
         }
     }
 
     pub(super) fn render_find_bar(
         &self,
-        note: &Note,
+        _note: &Note,
         theme: &Theme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl gpui::IntoElement {
         let query = self.find_query.clone();
-        let lower = note.body.to_lowercase();
-        let needle = query.to_lowercase();
-        let total = if needle.is_empty() {
-            0
-        } else {
-            lower.matches(&needle).count()
-        };
+        let content = self.body_editor.read(cx).content().to_string();
         let selection = self.body_editor.read(cx).selection();
-        let current = if needle.is_empty() || total == 0 {
-            0
-        } else {
-            let before = lower[..selection.start.min(lower.len())].matches(&needle).count();
-            before + 1
-        };
-        let query_display = if query.is_empty() {
-            "Find in note".to_string()
-        } else {
-            query.clone()
-        };
+        let (total, current) = fuzzy_search::count_and_current(&content, &query, selection.start);
         div()
             .absolute()
             .top(px(8.))
@@ -996,6 +978,7 @@ impl InkwellShell {
             .child(
                 div()
                     .id("find-input")
+                    .key_context("SearchInput")
                     .track_focus(&self.find_focus)
                     .on_key_down(cx.listener(|this, event, window, cx| {
                         this.find_key_down(event, window, cx)
@@ -1008,18 +991,18 @@ impl InkwellShell {
                     .items_center()
                     .gap(px(6.))
                     .px(px(8.))
+                    .w(px(220.))
                     .h(px(24.))
                     .rounded(px(5.))
                     .bg(theme.input())
                     .child(lucide(LucideIcon::Search).size(px(13.)).text_color(theme.text_3()))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .text_size(px(12.))
-                            .text_color(if query.is_empty() { theme.text_3() } else { theme.text() })
-                            .child(query_display),
-                    )
+                    .child(self.find_query_cursor.render(
+                        &query,
+                        "Find in note",
+                        self.find_focus.is_focused(window),
+                        px(12.),
+                        theme,
+                    ))
                     .when(total > 0, |el| {
                         el.child(
                             div()

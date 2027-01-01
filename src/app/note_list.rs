@@ -346,7 +346,7 @@ impl InkwellShell {
                     ),
             )
             .child(div().flex_none().px(px(10.)).pb(px(8.))
-                .child(div().id("template-filter").track_focus(&self.search_focus)
+                .child(div().id("template-filter").key_context("SearchInput").track_focus(&self.search_focus)
                     .on_key_down(cx.listener(Self::search_key_down))
                     .on_action(cx.listener(|this, _: &editor::Cut, _, cx| this.search_cut(cx)))
                     .on_action(cx.listener(|this, _: &editor::Copy, _, cx| this.search_copy(cx)))
@@ -365,9 +365,13 @@ impl InkwellShell {
                         theme.border_subtle()
                     }).flex().items_center().gap(px(7.))
                     .child(icon_color(LucideIcon::Search, 14., theme.text_3()))
-                    .child(div().flex_1().text_size(px(12.5))
-                        .text_color(if query.is_empty() { theme.text_3() } else { theme.text() })
-                        .child(if query.is_empty() { "Filter templates".to_string() } else { self.search.clone() }))
+                    .child(self.search_cursor.render(
+                        &self.search,
+                        "Filter templates",
+                        self.search_focus.is_focused(window),
+                        px(12.5),
+                        &theme,
+                    ))
                     .when(!query.is_empty(), |el| el.child(div().id("clear-template-filter").aria_label("Clear Filter").tooltip(icon_tooltip(&theme, "Clear Filter"))
                         .child(icon_color(LucideIcon::X, 13., theme.text_3()))
                         .on_click(cx.listener(|this, _, _, cx| { this.search.clear(); cx.notify(); })))) ))
@@ -625,6 +629,7 @@ impl InkwellShell {
             .pb(px(8.));
         let mut search_box = div()
             .id("search-box")
+            .key_context("SearchInput")
             .track_focus(&self.search_focus)
             .on_key_down(cx.listener(Self::search_key_down))
             .on_action(cx.listener(|this, _: &editor::Cut, _, cx| this.search_cut(cx)))
@@ -656,40 +661,13 @@ impl InkwellShell {
                     .flex_shrink_0()
                     .text_color(theme.text_3()),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .flex()
-                    .items_center()
-                    .gap(px(1.))
-                    .when(search_focused && !has_query, |el| {
-                        el.child(div().w(px(1.5)).h(px(15.)).bg(theme.text()))
-                    })
-                    .child(
-                        div()
-                            .min_w(px(0.))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_size(px(12.5))
-                            .text_color(if has_query {
-                                theme.text()
-                            } else {
-                                theme.text_3()
-                            })
-                            .child(if has_query {
-                                self.search.clone()
-                            } else if in_trash {
-                                "Filter trash".to_string()
-                            } else {
-                                "Filter".to_string()
-                            }),
-                    )
-                    .when(search_focused && has_query, |el| {
-                        el.child(div().w(px(1.5)).h(px(15.)).bg(theme.text()))
-                    }),
-            );
+            .child(self.search_cursor.render(
+                &self.search,
+                if in_trash { "Filter trash" } else { "Filter" },
+                search_focused,
+                px(12.5),
+                &theme,
+            ));
         if has_query {
             search_box = search_box.child(
                 div()

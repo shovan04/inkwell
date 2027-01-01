@@ -8,7 +8,7 @@ clean-room implementation: no Inkdrop code, assets, branding or content is inclu
 
 - **Three panes** — notebooks/tags/statuses, a searchable note list, and a native Rust editor
   (GPUI) with live preview and split view.
-- **Telescope** — one command palette with scoped sources for views, notebooks, tags and notes
+- **Telescope** — global fuzzy search for notes, notebooks, tags, commands and keyboard shortcuts
   (`> `, `b `, `t `, `# `/`n ` prefixes).
 - **Real Markdown** — pulldown-cmark preview (tables, task lists, footnotes, math source
   blocks, wiki links) with syntect-highlighted code, clickable task checkboxes and a note
@@ -51,16 +51,17 @@ The Electron app's npm scripts (`npm run dev`, `npm run build`, `npm run dist`,
    cheatsheet, a roadmap, and a few notes/notebooks/tags. Everything is editable; use
    Settings → Data & Backup → Reset Workspace to restore it.
 2. Create a note with **⌘N** (Ctrl+N elsewhere), type a title, then Markdown in the editor.
-   Switch with **⌘E** (preview) or **⌘P** (split).
+   Switch with **⌘E** (preview) or **⌘⇧E** (split).
 3. Organise with the notebook tree (create/rename/delete via right-click or the ⌘⇧N new-notebook
    command), tags (the `+` in the editor meta row, or the Tags sidebar), and statuses (the dot
    menu in the meta row).
 4. Search with the filter field: `tag:reference`, `book:projects`, `status:active`,
    `title:roadmap`, `body:mermaid`, `"quoted phrase"`, and `-tag:shortcuts` exclusions.
    In a notebook/status/tag view the scope chip switches the filter to all notes.
-5. Open **⌘K** for Telescope. Prefix + Space scopes it: `> ` views, `b ` notebooks,
-   `t ` tags, `# `/`n ` notes. Enter opens the item; the template picker (⌘T or a note’s
-   → Use Template…) applies to the open note on Enter and creates a new note with Mod+Enter.
+5. Open **⌘⇧P** (Ctrl+Shift+P on Windows and Linux) for Telescope. Search across the workspace by
+   note title or contents, notebook, tag, command name, or a shortcut like `Cmd+K` on macOS or `Ctrl+K` on Windows and Linux.
+   Add a prefix and space to narrow the results: `n ` notes, `b ` notebooks, `t ` tags,
+   `> ` commands, or `k ` keyboard shortcuts. Enter opens the result or runs the command.
 6. Templates: **⌘T** opens the picker with search, a preview and recent templates. In the
    Templates view you can create/edit custom templates, fork built-ins, and duplicate/delete
    them; clicking a built-in creates a note.
@@ -88,16 +89,17 @@ chip shows whether the filter is view-scoped or global.
 | Action | Shortcut |
 | --- | --- |
 | New note / new notebook | ⌘N / ⌘⇧N |
-| Template picker / Telescope / Preferences | ⌘T / ⌘K / ⌘, |
+| Template picker / Telescope / Preferences | ⌘T / ⌘⇧P / ⌘, |
 | Toggle sidebar / distraction-free | ⌘/ / ⌘⇧D |
-| Toggle appearance / All Notes / Templates / Trash | ⌥⌘T / ⌘1 / ⌘2 / ⌘3 |
+| Toggle appearance / All Notes / Templates / Trash | ⌘⇧Y / ⌘1 / ⌘2 / ⌘3 |
 | Focus search / toggle search scope | ⌘⇧F / ⌥⌘⇧F |
-| Preview / split / save | ⌘E / ⌘P / ⌘S |
-| Copy note link | ⌥⌘L |
+| Preview / split / save | ⌘E / ⌘⇧E / ⌘S |
+| Copy note link | ⌘⇧O |
 | Bold / italic / strikethrough / code / inline code | ⌘B / ⌘I / ⌘⇧X / ⌘⇧C / ⌥⌘C |
 | Code block / H1–H4 / bullet & numbered lists / task / quote | ⌥⌘C / ⌥⌘1–4 / ⌘⇧7–9 / ⌘⇧. |
-| Pin / duplicate / trash / select all | ⌘⇧P / ⌘D / ⌘⌫ / ⌘A |
-| Delete permanently (Trash only, with confirmation) | ⌥⌘⌫ |
+| Toggle pin / unpin | ⌘K |
+| Duplicate / trash / select all | ⌘D / ⌘⌫ / ⌘A |
+| Delete permanently (Trash only, with confirmation) | ⌘⇧⌫ |
 | Back / forward (note history) | ⌘←/→ (Alt+←/→ elsewhere) |
 | Editor formats | apply inside the editor (Markdown-aware); list view actions use the context menus |
 
