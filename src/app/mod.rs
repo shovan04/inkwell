@@ -735,6 +735,49 @@ fn clean_tag_name(name: &str) -> String {
     name.trim().trim_start_matches('#').trim().to_string()
 }
 
+/// Delete the word before the end of `text` (Option-Delete semantics).
+fn delete_last_word(text: &mut String) {
+    while text.chars().next_back().is_some_and(|c| c.is_whitespace()) {
+        text.pop();
+    }
+    while text.chars().next_back().is_some_and(|c| !c.is_whitespace()) {
+        text.pop();
+    }
+}
+
+/// Apply the standard macOS deletion keystrokes to one of the app's simple
+/// single-line text fields (search, dialog names, palette and picker queries).
+///
+/// These fields keep their caret at the end of the value, so the
+/// delete-to-beginning-of-line shortcuts clear the whole field. Returns
+/// `true` when the keystroke was a deletion and has been applied.
+fn apply_field_deletion(text: &mut String, ks: &gpui::Keystroke) -> bool {
+    let command = ks.modifiers.platform || ks.modifiers.control;
+    match ks.key.as_str() {
+        "backspace" => {
+            if command {
+                text.clear();
+            } else if ks.modifiers.alt {
+                delete_last_word(text);
+            } else {
+                text.pop();
+            }
+            true
+        }
+        "delete" => {
+            // Forward delete removes nothing at the end of the buffer, but the
+            // Command/Option variants still clear the field, as on macOS.
+            if command || ks.modifiers.alt {
+                text.clear();
+                true
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
+}
+
 /// A Telescope result.
 #[derive(Debug, Clone)]
 struct PaletteItem {
@@ -948,11 +991,11 @@ struct InkwellShell {
     search_global: bool,
     dialog: Option<DialogState>,
     dialog_name: String,
+    dialog_editor: Entity<TextEditor>,
     dialog_icon: String,
     dialog_color: String,
     dialog_target: String,
     dialog_error: Option<String>,
-    dialog_all_selected: bool,
     dialog_focus: FocusHandle,
     toasts: Vec<Toast>,
     toast_counter: u64,
@@ -1192,6 +1235,22 @@ impl InkwellShell {
         tag_config.font_weight = FontWeight::NORMAL;
         tag_config.placeholder = "Find or create a tag…".into();
         let tag_editor = cx.new(|cx| TextEditor::new(tag_config, "", cx));
+        let mut dialog_config = EditorConfig::title(theme::find(&data.settings.themeId).unwrap_or_else(|| theme::find("midnight").unwrap()), None);
+        dialog_config.font_size = px(12.5);
+        dialog_config.line_height = px(20.);
+        dialog_config.font_weight = FontWeight::NORMAL;
+        dialog_config.placeholder = "Name".into();
+        let dialog_editor = cx.new(|cx| TextEditor::new(dialog_config, "", cx));
+        let dialog_sub = cx.observe(&dialog_editor, |this, editor, cx| {
+            if this.dialog.is_some() {
+                let name = editor.read(cx).content().to_string();
+                if this.dialog_name != name {
+                    this.dialog_name = name;
+                    this.dialog_error = None;
+                    cx.notify();
+                }
+            }
+        });
         let tag_sub = cx.observe(&tag_editor, |this, editor, cx| {
             let query = editor.read(cx).content().to_string();
             if this.tag_popover_open && this.tag_popover_query != query {
@@ -1237,11 +1296,11 @@ impl InkwellShell {
             diagram_zoom: HashMap::new(),
             dialog: None,
             dialog_name: String::new(),
+            dialog_editor,
             dialog_icon: String::new(),
             dialog_color: String::new(),
             dialog_target: String::new(),
             dialog_error: None,
-            dialog_all_selected: false,
             dialog_focus,
             toasts: Vec::new(),
             toast_counter: 0,
@@ -1288,7 +1347,7 @@ impl InkwellShell {
             caret_scroll_pending: false,
             last_caret_key: (0, 0, 0, 0),
             root_focus,
-            _subscriptions: vec![title_sub, body_sub, tag_sub],
+            _subscriptions: vec![title_sub, body_sub, tag_sub, dialog_sub],
         }
     }
 

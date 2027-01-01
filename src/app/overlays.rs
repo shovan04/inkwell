@@ -259,6 +259,7 @@ impl InkwellShell {
                                     div().into_any_element()
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
+                                    eprintln!("INK_TAG swatch-click {color}");
                                     this.set_tag_color(&tid, &color, cx);
                                     this.close_menu(cx);
                                 })),
@@ -1084,7 +1085,7 @@ impl InkwellShell {
                 div()
                     .id("dialog-card")
                     .track_focus(&self.dialog_focus)
-                    .on_key_down(cx.listener(Self::dialog_key_down))
+                    .capture_key_down(cx.listener(Self::dialog_key_down))
                     .w(px(460.))
                     .max_w_full()
                     .flex()

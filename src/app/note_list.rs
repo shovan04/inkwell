@@ -496,6 +496,10 @@ impl InkwellShell {
         let can_global = self.can_search_globally();
         let terms = self.current_highlight_terms();
         let multi = self.selected_ids.len() > 1;
+        let tag_to_edit = match &self.view {
+            View::Tag(id) => Some(id.clone()),
+            _ => None,
+        };
 
         let mut panel = div()
             .w(px(318.))
@@ -532,6 +536,28 @@ impl InkwellShell {
                             .items_center()
                             .gap(px(2.))
                             .child(self.sidebar_restore_control(&theme, cx))
+                            .when_some(tag_to_edit, |el, tag_id| {
+                                el.child(
+                                    div()
+                                        .id("edit-tag-btn")
+                                        .size(px(28.))
+                                        .rounded(px(6.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_color(theme.text_2())
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(theme.hover()))
+                                        .child(icon_color(LucideIcon::Pencil, 15., theme.text_2()))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.open_dialog(
+                                                DialogState::RenameTag { id: tag_id.clone() },
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                            })
                             .child(
                                 div()
                                     .id("new-note-btn")

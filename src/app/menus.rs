@@ -183,7 +183,10 @@ impl InkwellShell {
             MenuAction::DeleteNotebook(id) => {
                 self.open_dialog(DialogState::DeleteNotebook { id }, window, cx);
             }
-            MenuAction::RenameTag(id) => self.open_dialog(DialogState::RenameTag { id }, window, cx),
+            MenuAction::RenameTag(id) => {
+                eprintln!("INK_TAG rename-action id={id}");
+                self.open_dialog(DialogState::RenameTag { id }, window, cx)
+            }
             MenuAction::DeleteTag(id) => self.open_dialog(DialogState::DeleteTag { id }, window, cx),
             MenuAction::NewTag => self.open_dialog(DialogState::NewTag, window, cx),
             MenuAction::TemplatePicker(note_id) => {
@@ -519,6 +522,7 @@ impl InkwellShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        eprintln!("INK_TAG menu-open id={tag_id}");
         let Some(tag) = self.data.tags.iter().find(|t| &t.id == tag_id).cloned() else {
             return;
         };
@@ -531,7 +535,7 @@ impl InkwellShell {
             ),
             menu_separator(),
             menu_entry(
-                "Rename…",
+                "Edit Tag…",
                 Some(LucideIcon::Pencil),
                 MenuAction::RenameTag(tag_id.to_string()),
                 false,

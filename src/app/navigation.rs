@@ -129,6 +129,13 @@ impl InkwellShell {
         cx: &mut Context<Self>,
     ) {
         let ks = &event.keystroke;
+        if apply_field_deletion(&mut self.search, ks) {
+            eprintln!("INK_SEARCH key={:?} alt={} cmd={} -> {:?}", ks.key, ks.modifiers.alt, ks.modifiers.platform, self.search);
+            self.selected_ids = self.selected_note_id.iter().cloned().collect();
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         match ks.key.as_str() {
             "escape" => {
                 if !self.search.is_empty() {
@@ -142,11 +149,6 @@ impl InkwellShell {
                 if let Some(id) = self.visible_notes().first().map(|n| n.id.clone()) {
                     self.select_note(Some(id), window, cx);
                 }
-            }
-            "backspace" => {
-                self.search.pop();
-                self.selected_ids = self.selected_note_id.iter().cloned().collect();
-                cx.notify();
             }
             _ => {
                 let command = ks.modifiers.platform || ks.modifiers.control;
@@ -273,6 +275,13 @@ impl InkwellShell {
         cx: &mut Context<Self>,
     ) {
         let ks = &event.keystroke;
+        if apply_field_deletion(&mut self.palette_query, ks) {
+            self.palette_selected = 0;
+            self.palette_scroll.scroll_to_item(0);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         match ks.key.as_str() {
             "escape" => {
                 self.close_palette(window, cx);
@@ -293,12 +302,6 @@ impl InkwellShell {
                     self.palette_selected += 1;
                 }
                 self.palette_scroll.scroll_to_item(self.palette_selected);
-                cx.notify();
-            }
-            "backspace" => {
-                self.palette_query.pop();
-                self.palette_selected = 0;
-                self.palette_scroll.scroll_to_item(0);
                 cx.notify();
             }
             _ => {

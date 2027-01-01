@@ -489,6 +489,13 @@ impl InkwellShell {
             .map(|(_, entry)| entry)
             .collect();
         let ks = &event.keystroke;
+        if apply_field_deletion(&mut self.template_picker_query, ks) {
+            self.template_picker_active = 0;
+            self.template_picker_scroll.scroll_to_item(0);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         match ks.key.as_str() {
             "escape" => self.close_template_picker(cx),
             "enter" | "return" | "\r" => {
@@ -516,12 +523,6 @@ impl InkwellShell {
                     }
                     _ => self.create_note_from_template_key(&key, window, cx),
                 }
-            }
-            "backspace" => {
-                self.template_picker_query.pop();
-                self.template_picker_active = 0;
-                self.template_picker_scroll.scroll_to_item(0);
-                cx.notify();
             }
             "arrow_down" | "down" => {
                 if !entries.is_empty() {

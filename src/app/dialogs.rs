@@ -98,17 +98,21 @@ impl InkwellShell {
             }
         };
         self.settings_open = false;
+        let placeholder = match &state {
+            DialogState::NewTag | DialogState::RenameTag { .. } => "e.g. research",
+            _ => "e.g. Reading list",
+        };
         self.dialog = Some(state);
+        self.dialog_editor.update(cx, |editor, cx| {
+            editor.set_placeholder(placeholder.into(), cx);
+            editor.set_content(&name, window, cx);
+        });
         self.dialog_name = name;
         self.dialog_icon = icon;
         self.dialog_color = color;
         self.dialog_target = target;
         self.dialog_error = None;
-        self.dialog_all_selected = matches!(
-            &self.dialog,
-            Some(DialogState::RenameNotebook { .. }) | Some(DialogState::RenameTag { .. })
-        );
-        let focus = self.dialog_focus.clone();
+        let focus = self.dialog_editor.read(cx).focus_handle_ref().clone();
         self.focus_after_open(focus, window, cx);
         cx.notify();
     }
@@ -140,59 +144,18 @@ impl InkwellShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ks = &event.keystroke;
-        match ks.key.as_str() {
+        match event.keystroke.key.as_str() {
             "escape" => {
                 self.close_dialog(cx);
+                cx.stop_propagation();
             }
             "enter" | "return" | "\r" => {
                 if self.dialog_submit_enabled() {
                     self.submit_dialog(window, cx);
                 }
+                cx.stop_propagation();
             }
-            "backspace" => {
-                if self.dialog_all_selected {
-                    self.dialog_name.clear();
-                    self.dialog_all_selected = false;
-                } else {
-                    self.dialog_name.pop();
-                }
-                self.dialog_error = None;
-                cx.notify();
-            }
-            _ => {
-                let command = ks.modifiers.platform || ks.modifiers.control;
-                if command && ks.key == "a" {
-                    self.dialog_all_selected = true;
-                    cx.notify();
-                    return;
-                }
-                if command && ks.key == "v" {
-                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                        let clean = text.replace(['\n', '\r'], " ");
-                        if self.dialog_all_selected {
-                            self.dialog_name.clear();
-                            self.dialog_all_selected = false;
-                        }
-                        self.dialog_name.push_str(&clean);
-                        self.dialog_error = None;
-                        cx.notify();
-                    }
-                    return;
-                }
-                if command || ks.modifiers.alt {
-                    return;
-                }
-                if let Some(text) = &ks.key_char {
-                    if self.dialog_all_selected {
-                        self.dialog_name.clear();
-                        self.dialog_all_selected = false;
-                    }
-                    self.dialog_name.push_str(text);
-                    self.dialog_error = None;
-                    cx.notify();
-                }
-            }
+            _ => {}
         }
     }
 
@@ -249,6 +212,7 @@ impl InkwellShell {
                 }
             }
             DialogState::RenameTag { id } => {
+                eprintln!("INK_TAG submit-rename id={id} name={:?}", self.dialog_name);
                 let name = clean_tag_name(&self.dialog_name);
                 let color = self.dialog_color.clone();
                 if name.is_empty() {
@@ -582,64 +546,35 @@ impl InkwellShell {
     pub(super) fn dialog_input(
         &self,
         id: &'static str,
-        placeholder: &str,
+        _placeholder: &str,
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let focused = self.dialog_focus.is_focused(window);
-        let selected = self.dialog_all_selected && !self.dialog_name.is_empty();
-        let bg = if selected {
-            theme.accent_soft()
-        } else {
-            theme.input()
-        };
+        let focused = self.dialog_editor.read(cx).is_focused(window);
+        let editor = self.dialog_editor.clone();
         div()
             .id(id)
-            .track_focus(&self.dialog_focus)
             .on_click(cx.listener(|this, _, window, cx| {
-                window.focus(&this.dialog_focus, cx);
-                this.dialog_all_selected = false;
-                cx.notify();
+                let focus = this.dialog_editor.read(cx).focus_handle_ref().clone();
+                window.focus(&focus, cx);
             }))
             .flex()
             .items_center()
-            .gap(px(8.))
+            .w_full()
+            .min_w(px(0.))
             .h(px(32.))
             .px(px(10.))
             .rounded(px(7.))
-            .bg(bg)
+            .bg(theme.input())
             .border_1()
             .border_color(if focused {
                 theme.accent()
             } else {
                 theme.border_subtle()
             })
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(1.))
-                    .when(self.dialog_name.is_empty() && focused, |el| {
-                        el.child(div().w(px(1.5)).h(px(16.)).bg(theme.text()))
-                    })
-                    .child(if self.dialog_name.is_empty() {
-                        div()
-                            .text_size(px(12.5))
-                            .text_color(theme.text_3())
-                            .child(placeholder.to_string())
-                            .into_any_element()
-                    } else {
-                        div()
-                            .text_size(px(12.5))
-                            .text_color(theme.text())
-                            .child(self.dialog_name.clone())
-                            .into_any_element()
-                    })
-                    .when(!self.dialog_name.is_empty() && focused, |el| {
-                        el.child(div().w(px(1.5)).h(px(16.)).bg(theme.text()))
-                    }),
-            )
+            .overflow_hidden()
+            .child(div().w_full().min_w(px(0.)).h(px(20.)).overflow_hidden().child(editor))
             .into_any_element()
     }
 

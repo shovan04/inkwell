@@ -689,6 +689,20 @@ impl InkwellShell {
         let dot_color = parse_hex_color(&tag.color).unwrap_or(theme.accent());
         div()
             .id(id)
+            .relative()
+            .when(std::env::var_os("INKWELL_DEBUG_BOUNDS").is_some(), |el| {
+                let label = format!("tag:{}", tag.id);
+                el.child(
+                    gpui::canvas(
+                        move |bounds, _window, _cx| eprintln!("INK_BOUNDS {label} {bounds:?}"),
+                        |_bounds, _state, _window, _cx| {},
+                    )
+                    .absolute()
+                    .top(px(0.))
+                    .left(px(0.))
+                    .size_full(),
+                )
+            })
             .flex()
             .items_center()
             .gap_2()

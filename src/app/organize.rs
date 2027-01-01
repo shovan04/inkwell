@@ -277,6 +277,7 @@ impl InkwellShell {
     }
 
     pub(super) fn set_tag_color(&mut self, id: &str, color: &str, cx: &mut Context<Self>) {
+        eprintln!("INK_TAG set-color id={id} color={color}");
         if let Some(tag) = self.data.tags.iter_mut().find(|t| &t.id == id) {
             tag.color = color.to_string();
             self.persist();

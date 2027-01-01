@@ -42,6 +42,13 @@ impl InkwellShell {
     ) {
         let notes = self.filtered_link_notes();
         let ks = &event.keystroke;
+        if apply_field_deletion(&mut self.link_picker_query, ks) {
+            self.link_picker_active = 0;
+            self.link_picker_scroll.scroll_to_item(0);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         match ks.key.as_str() {
             "escape" => self.close_link_picker(cx),
             "enter" | "return" | "\r" => {
@@ -53,12 +60,6 @@ impl InkwellShell {
                 let id = note.id.clone();
                 self.close_link_picker(cx);
                 self.insert_note_link(&id, window, cx);
-            }
-            "backspace" => {
-                self.link_picker_query.pop();
-                self.link_picker_active = 0;
-                self.link_picker_scroll.scroll_to_item(0);
-                cx.notify();
             }
             "arrow_down" | "down" => {
                 if !notes.is_empty() {

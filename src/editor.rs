@@ -15,7 +15,7 @@
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler,
+    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId, ElementInputHandler,
     Entity, EntityInputHandler, FocusHandle, Focusable, Font, FontStyle, FontWeight,
     GlobalElementId, InspectorElementId, IntoElement, KeyBinding, LayoutId, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, ParentElement, Pixels, Point, Render,
@@ -343,6 +343,7 @@ pub struct TextEditor {
     cached_height: Option<Pixels>,
     is_selecting: bool,
     desired_col: Option<usize>,
+    horizontal_scroll: Pixels,
     revision: u64,
 }
 
@@ -366,6 +367,7 @@ impl TextEditor {
             cached_height: None,
             is_selecting: false,
             desired_col: None,
+            horizontal_scroll: px(0.),
             revision: 0,
         }
     }
@@ -414,6 +416,7 @@ impl TextEditor {
         self.last_layout = None;
         self.cached_height = None;
         self.desired_col = None;
+        self.horizontal_scroll = px(0.);
         self.revision = self.revision.wrapping_add(1);
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
@@ -1820,6 +1823,7 @@ struct PrepaintState {
     height: Pixels,
     content_len: usize,
     text_x: Pixels,
+    horizontal_scroll: Pixels,
     wrap_width: Option<Pixels>,
     selection_quads: Vec<PaintQuad>,
     cursor: Option<PaintQuad>,
@@ -1984,7 +1988,7 @@ impl Element for EditorElement {
         let focused = editor.focus_handle.is_focused(window);
 
         let gutter_width = if config.show_line_numbers { px(46.) } else { px(0.) };
-        let text_x = if config.show_line_numbers {
+        let mut text_x = if config.show_line_numbers {
             gutter_width + px(8.)
         } else {
             px(0.)
@@ -2070,6 +2074,20 @@ impl Element for EditorElement {
         }
         let total_height = y;
         let content_len = content.len();
+
+        // Keep the caret visible in single-line editors while their parent clips
+        // long text to the available field width.
+        let mut horizontal_scroll = editor.horizontal_scroll;
+        if !config.multiline && !config.line_wrapping {
+            let caret_x = point_for_index_in(&lines, content_len, px(0.), cursor_offset, line_height).x;
+            let visible_width = (bounds.size.width - px(4.)).max(px(1.));
+            if caret_x - horizontal_scroll > visible_width {
+                horizontal_scroll = caret_x - visible_width;
+            } else if caret_x < horizontal_scroll {
+                horizontal_scroll = caret_x;
+            }
+            text_x -= horizontal_scroll;
+        }
 
         let mut selection_quads: Vec<PaintQuad> = Vec::new();
 
@@ -2221,6 +2239,7 @@ impl Element for EditorElement {
             height: total_height,
             content_len,
             text_x,
+            horizontal_scroll,
             wrap_width,
             selection_quads,
             cursor,
@@ -2249,51 +2268,53 @@ impl Element for EditorElement {
             cx,
         );
 
-        for quad in prepaint.selection_quads.drain(..) {
-            window.paint_quad(quad);
-        }
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            for quad in prepaint.selection_quads.drain(..) {
+                window.paint_quad(quad);
+            }
 
-        let origin_x = bounds.left() + prepaint.text_x;
-        let origin_y = bounds.top();
-        for line in &prepaint.lines {
-            let _ = line.wrapped.paint(
-                point(origin_x, origin_y + line.y),
-                prepaint.line_height,
-                TextAlign::Left,
-                None,
-                window,
-                cx,
-            );
-        }
+            let origin_x = bounds.left() + prepaint.text_x;
+            let origin_y = bounds.top();
+            for line in &prepaint.lines {
+                let _ = line.wrapped.paint(
+                    point(origin_x, origin_y + line.y),
+                    prepaint.line_height,
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
+            }
 
-        if let Some(placeholder) = prepaint.placeholder.take() {
-            let _ = placeholder.paint(
-                point(origin_x, origin_y),
-                prepaint.line_height,
-                TextAlign::Left,
-                None,
-                window,
-                cx,
-            );
-        }
+            if let Some(placeholder) = prepaint.placeholder.take() {
+                let _ = placeholder.paint(
+                    point(origin_x, origin_y),
+                    prepaint.line_height,
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
+            }
 
-        for num in &prepaint.gutter {
-            let x = bounds.left() + prepaint.text_x - px(18.) - num.line.width();
-            let _ = num.line.paint(
-                point(x, origin_y + num.y),
-                px(16.),
-                TextAlign::Left,
-                None,
-                window,
-                cx,
-            );
-        }
+            for num in &prepaint.gutter {
+                let x = bounds.left() + prepaint.text_x - px(18.) - num.line.width();
+                let _ = num.line.paint(
+                    point(x, origin_y + num.y),
+                    px(16.),
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
+            }
 
-        if let Some(cursor) = prepaint.cursor.take()
-            && focus_handle.is_focused(window)
-        {
-            window.paint_quad(cursor);
-        }
+            if let Some(cursor) = prepaint.cursor.take()
+                && focus_handle.is_focused(window)
+            {
+                window.paint_quad(cursor);
+            }
+        });
 
         // Persist layout height and snapshot for the next frame.
         let height = prepaint.height;
@@ -2305,6 +2326,7 @@ impl Element for EditorElement {
         let mut needs_relayout = false;
         self.editor.update(cx, |ed, _cx| {
             ed.last_bounds = Some(bounds);
+            ed.horizontal_scroll = prepaint.horizontal_scroll;
             if ed.cached_height != Some(height) {
                 ed.cached_height = Some(height);
                 needs_relayout = true;
