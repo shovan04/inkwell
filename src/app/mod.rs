@@ -587,6 +587,10 @@ pub(crate) enum MenuAction {
     OpenNote(String),
     OpenNotebook(String),
     ManageTags,
+    SetBackupInterval(u64),
+    SetEditorFont(&'static str),
+    SetDefaultStatus(&'static str),
+    SetSortOrder(&'static str),
 }
 
 #[derive(Debug, Clone, PartialEq, gpui::Action)]
@@ -1098,7 +1102,6 @@ struct InkwellShell {
     settings_open: bool,
     settings_tab: SettingsTab,
     settings_focus: FocusHandle,
-    copy_data_focus: FocusHandle,
     settings_scroll: ScrollHandle,
     template_selected_key: Option<String>,
     template_picker_open: bool,
@@ -1255,7 +1258,6 @@ impl InkwellShell {
 
         let menu_focus = cx.focus_handle();
         let settings_focus = cx.focus_handle();
-        let copy_data_focus = cx.focus_handle();
         let template_picker_focus = cx.focus_handle();
         let link_picker_focus = cx.focus_handle();
         let theme = theme::find(&data.settings.themeId)
@@ -1412,7 +1414,6 @@ impl InkwellShell {
             settings_open: false,
             settings_tab: SettingsTab::General,
             settings_focus,
-            copy_data_focus,
             settings_scroll: ScrollHandle::new(),
             template_selected_key: None,
             template_picker_open: false,
@@ -1474,7 +1475,7 @@ impl InkwellShell {
     /// return the user to the control that launched it.
     fn capture_overlay_focus(&mut self, window: &Window, cx: &App) {
         let overlay_focused = self.palette_focus.is_focused(window)
-            || self.settings_focus.is_focused(window)
+            || self.settings_focus.contains_focused(window, cx)
             || self.template_picker_focus.is_focused(window)
             || self.link_picker_focus.is_focused(window)
             || self.dialog_focus.is_focused(window)
@@ -1512,6 +1513,10 @@ impl InkwellShell {
             return;
         }
         self.overlay_focus_pending = false;
+        if self.settings_open && self.menu.is_none() && self.menu_focus.is_focused(window) {
+            window.focus(&self.settings_focus, cx);
+            return;
+        }
         if self.any_overlay_open() {
             return;
         }
@@ -1823,11 +1828,11 @@ impl Render for InkwellShell {
         if self.palette_open {
             root = root.child(self.render_palette(cx));
         }
-        if self.menu.is_some() {
-            root = root.child(self.render_menu(window, cx));
-        }
         if self.settings_open {
             root = root.child(self.render_settings(window, cx));
+        }
+        if self.menu.is_some() {
+            root = root.child(self.render_menu(window, cx));
         }
         if self.template_picker_open {
             root = root.child(self.render_template_picker(cx));

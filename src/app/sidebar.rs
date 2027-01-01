@@ -575,6 +575,7 @@ impl InkwellShell {
                         },
                     )),
             );
+        let show_window_chrome = !window.is_fullscreen() && !window.is_simple_fullscreen();
         let sidebar = div()
             .flex()
             .flex_col()
@@ -584,23 +585,28 @@ impl InkwellShell {
             .w(px(232.))
             .flex_shrink_0()
             .bg(theme.sidebar())
-            .child(if window.is_fullscreen() || window.is_simple_fullscreen() {
-                div()
-            } else {
-                self.chrome_strip(theme.sidebar(), cx)
+            .when(show_window_chrome, |sidebar| {
+                sidebar.child(self.chrome_strip(theme.sidebar(), cx))
             })
             .child(
                 div()
                     .id("sidebar-brand")
+                    .role(gpui::Role::Image)
+                    .aria_label("Inkwell")
                     .w_full()
-                    .px(px(8.))
-                    .py(px(7.))
-                    .flex()
-                    .items_center()
-                    .text_size(px(18.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.text())
-                    .child("Inkwell"),
+                    .flex_none()
+                    // The SVG's left inset aligns the mark with the navigation icons.
+                    .pl(px(4.))
+                    // Balance the visible gaps without shifting the navigation rows.
+                    .when(show_window_chrome, |brand| brand.relative().top(px(4.)))
+                    .when(!show_window_chrome, |brand| brand.pt(px(6.)))
+                    .child(
+                        gpui::svg()
+                            .data(include_bytes!("../../resources/InkWell-logo.svg"))
+                            .w(px(135.))
+                            .h(px(48.))
+                            .text_color(theme.text()),
+                    ),
             )
             .child(nav)
             .child(footer);

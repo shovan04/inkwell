@@ -1,4 +1,5 @@
 use super::*;
+use std::{cell::Cell, rc::Rc};
 
 fn shorten_data_path(path: &str) -> String {
     let parts: Vec<&str> = path
@@ -18,26 +19,6 @@ fn shorten_data_path(path: &str) -> String {
         parts[parts.len() - 2],
         parts[parts.len() - 1]
     )
-}
-
-struct CopyPathTooltip {
-    theme: Theme,
-}
-
-impl Render for CopyPathTooltip {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px(px(8.))
-            .py(px(4.))
-            .rounded(px(6.))
-            .bg(self.theme.elevated())
-            .border_1()
-            .border_color(self.theme.border())
-            .shadow_md()
-            .text_size(px(11.))
-            .text_color(self.theme.text())
-            .child("Copy data file path")
-    }
 }
 
 impl InkwellShell {
@@ -94,6 +75,75 @@ impl InkwellShell {
         button.on_click(cx.listener(move |this, _event: &gpui::ClickEvent, window, cx| {
             on_click(this, window, cx);
         }))
+    }
+
+    fn setting_dropdown(
+        &self,
+        theme: &Theme,
+        name: &'static str,
+        selected: String,
+        entries: Vec<MenuEntry>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        const BUTTON_HEIGHT: f32 = 28.;
+        const BUTTON_PADDING: f32 = 10.;
+        let anchor = Rc::new(Cell::new(None));
+        let layout_anchor = anchor.clone();
+        div()
+            .on_children_prepainted(move |bounds, _, _| {
+                layout_anchor.set(bounds.first().map(|label| {
+                    point(
+                        label.origin.x - px(BUTTON_PADDING),
+                        label.center().y + px(BUTTON_HEIGHT / 2.),
+                    )
+                }));
+            })
+            .id(name)
+            .role(gpui::Role::Button)
+            .aria_label(format!("{name}: {selected}"))
+            .focusable()
+            .tab_stop(true)
+            .flex_none()
+            .h(px(BUTTON_HEIGHT))
+            .px(px(BUTTON_PADDING))
+            .gap(px(6.))
+            .rounded(px(6.))
+            .flex()
+            .items_center()
+            .bg(theme.hover())
+            .hover(|s| s.bg(theme.hover_strong()))
+            .focus_visible(|s| s.bg(theme.hover_strong()))
+            .text_size(px(12.))
+            .text_color(theme.text())
+            .cursor_pointer()
+            .child(div().child(selected))
+            .child(icon_color(LucideIcon::ChevronDown, 12., theme.text_2()))
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                this.open_menu_at(
+                    entries.clone(),
+                    anchor.get().unwrap_or_else(|| event.position()),
+                    window,
+                    cx,
+                );
+                this.menu_active = entries.iter().position(|entry| {
+                    matches!(entry, MenuEntry::Item { checked: true, .. })
+                });
+            }))
+            .into_any_element()
+    }
+
+    fn backup_interval_dropdown(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let selected = self.data.settings.backupIntervalMinutes;
+        let mut intervals = vec![10, 30, 60];
+        if !intervals.contains(&selected) {
+            intervals.push(selected);
+            intervals.sort_unstable();
+        }
+        let entries = intervals.into_iter().map(|minutes| {
+            menu_check(format!("{minutes} min"), None, None, selected == minutes,
+                MenuAction::SetBackupInterval(minutes))
+        }).collect();
+        self.setting_dropdown(theme, "Backup interval", format!("{selected} min"), entries, cx)
     }
 
     pub(super) fn theme_button(
@@ -241,7 +291,6 @@ impl InkwellShell {
 
     fn backup_controls(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let enabled = self.data.settings.automaticBackups;
-        let interval = self.data.settings.backupIntervalMinutes;
         let (status_text, status_color) = if let Some(error) = &self.backup_error {
             (
                 format!("Backup failed · {error}"),
@@ -277,16 +326,7 @@ impl InkwellShell {
                     this.check_automatic_backup(cx);
                     cx.notify();
                 }, cx)))
-            .child(self.setting_row(theme, "Backup interval", self.setting_button(
-                theme, &format!("{interval} min"),
-                |this, _, cx| {
-                    this.data.settings.backupIntervalMinutes = match this.data.settings.backupIntervalMinutes {
-                        10 => 30, 30 => 60, _ => 10,
-                    };
-                    this.persist();
-                    this.check_automatic_backup(cx);
-                    cx.notify();
-                }, cx)))
+            .child(self.setting_row(theme, "Backup interval", self.backup_interval_dropdown(theme, cx)))
             .child(self.setting_row(theme, "Snapshot status", status))
             .child(div().px(px(4.)).text_size(px(11.)).text_color(theme.text_3())
                 .child("Snapshots run while Inkwell is open. Keeps 24 recent snapshots and 7 daily copies."))
@@ -297,9 +337,10 @@ impl InkwellShell {
         &self,
         theme: &Theme,
         path: String,
+        copy_label: &'static str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let copy_path = path.clone();
+        let copy = self.copy_path_button(theme, path.clone(), copy_label, "Path copied", cx);
         div()
             .flex()
             .items_center()
@@ -317,22 +358,7 @@ impl InkwellShell {
                     .text_color(theme.text_3())
                     .child(path),
             )
-            .child(
-                div()
-                    .id("copy-path")
-                    .flex_none()
-                    .h(px(22.))
-                    .px(px(7.))
-                    .rounded(px(5.))
-                    .text_size(px(11.))
-                    .text_color(theme.text_3())
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
-                    .child("Copy")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.copy_text_to_clipboard(copy_path.clone(), "Path copied", cx)
-                    })),
-            )
+            .child(copy)
             .into_any_element()
     }
 
@@ -340,14 +366,14 @@ impl InkwellShell {
         &self,
         theme: &Theme,
         full_path: String,
+        label: &'static str,
         feedback: &'static str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let tooltip_theme = theme.clone();
-        let copy_path = full_path.clone();
-        let key_path = full_path;
         div()
-            .id("copy-data-file-path")
+            .id(label)
+            .role(gpui::Role::Button)
+            .flex_none()
             .size(px(24.))
             .rounded(px(5.))
             .flex()
@@ -356,23 +382,14 @@ impl InkwellShell {
             .text_color(theme.text_3())
             .cursor_pointer()
             .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
-            .track_focus(&self.copy_data_focus)
-            .aria_label("Copy data file path")
-            .tooltip(move |_window, cx| {
-                cx.new(|_| CopyPathTooltip {
-                    theme: tooltip_theme.clone(),
-                })
-                .into()
-            })
+            .focusable()
+            .tab_stop(true)
+            .focus_visible(|s| s.bg(theme.hover()))
+            .aria_label(label)
+            .tooltip(icon_tooltip(theme, label))
             .child(icon_color(LucideIcon::Copy, 13., theme.text_3()))
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                if matches!(event.keystroke.key.as_str(), "enter" | "return" | "space") {
-                    this.copy_text_to_clipboard(key_path.clone(), feedback, cx);
-                    cx.stop_propagation();
-                }
-            }))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.copy_text_to_clipboard(copy_path.clone(), feedback, cx)
+                this.copy_text_to_clipboard(full_path.clone(), feedback, cx);
             }))
             .into_any_element()
     }
@@ -385,7 +402,7 @@ impl InkwellShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let display = shorten_data_path(&full_path);
-        let copy = self.copy_path_button(theme, full_path.clone(), feedback, cx);
+        let copy = self.copy_path_button(theme, full_path, "Copy data file path", feedback, cx);
         div()
             .flex()
             .items_center()
@@ -657,13 +674,19 @@ impl InkwellShell {
                     .child(self.setting_row(
                         theme,
                         "Editor font",
-                        self.setting_button(
+                        self.setting_dropdown(
                             theme,
-                            font_label,
-                            |this, window, cx| this.cycle_editor_font(window, cx),
+                            "Editor font",
+                            font_label.into(),
+                            [("sans", "Sans"), ("serif", "Serif"), ("mono", "Mono")]
+                                .into_iter()
+                                .map(|(value, label)| menu_check(label, None, None,
+                                    self.data.settings.editorFont == value,
+                                    MenuAction::SetEditorFont(value),
+                                ))
+                                .collect(),
                             cx,
-                        )
-                        .into_any_element(),
+                        ),
                     ))
                     .child(self.setting_row(
                         theme,
@@ -811,26 +834,36 @@ impl InkwellShell {
                     .child(self.setting_row(
                         theme,
                         "Default status",
-                        self.setting_button(
+                        self.setting_dropdown(
                             theme,
-                            default_label,
-                            |this, window, cx| {
-                                this.cycle_default_status(1, window, cx)
-                            },
+                            "Default status",
+                            default_label.into(),
+                            [("none", "No status"), ("active", "Active"), ("onHold", "On Hold"), ("completed", "Completed"), ("dropped", "Dropped")]
+                                .into_iter()
+                                .map(|(value, label)| menu_check(label, None, None,
+                                    self.data.settings.defaultStatus == value,
+                                    MenuAction::SetDefaultStatus(value),
+                                ))
+                                .collect(),
                             cx,
-                        )
-                        .into_any_element(),
+                        ),
                     ))
                     .child(self.setting_row(
                         theme,
                         "Sort order",
-                        self.setting_button(
+                        self.setting_dropdown(
                             theme,
-                            sort_label,
-                            |this, window, cx| this.cycle_sort_order(1, window, cx),
+                            "Sort order",
+                            sort_label.into(),
+                            [("updated", "Last updated"), ("created", "Created"), ("title", "Title")]
+                                .into_iter()
+                                .map(|(value, label)| menu_check(label, None, None,
+                                    self.data.settings.sortOrder == value,
+                                    MenuAction::SetSortOrder(value),
+                                ))
+                                .collect(),
                             cx,
-                        )
-                        .into_any_element(),
+                        ),
                     ))
                     .into_any_element()
             }
@@ -945,23 +978,7 @@ impl InkwellShell {
                         self.data_row(
                             theme,
                             "Backup interval",
-                            self.setting_button(
-                                theme,
-                                &format!("{} min", self.data.settings.backupIntervalMinutes),
-                                |this, _, cx| {
-                                    this.data.settings.backupIntervalMinutes =
-                                        match this.data.settings.backupIntervalMinutes {
-                                            10 => 30,
-                                            30 => 60,
-                                            _ => 10,
-                                        };
-                                    this.persist();
-                                    this.check_automatic_backup(cx);
-                                    cx.notify();
-                                },
-                                cx,
-                            )
-                            .into_any_element(),
+                            self.backup_interval_dropdown(theme, cx),
                         ),
                         self.data_row(
                             theme,
@@ -1027,12 +1044,12 @@ impl InkwellShell {
                         self.data_row(
                             theme,
                             "Snapshot folder",
-                            self.path_control(theme, snapshot_dir, cx),
+                            self.path_control(theme, snapshot_dir, "Copy snapshot folder path", cx),
                         ),
                         self.data_row(
                             theme,
                             "First-save backup",
-                            self.path_control(theme, backup_path, cx),
+                            self.path_control(theme, backup_path, "Copy first-save backup path", cx),
                         ),
                     ],
                 );
@@ -1221,8 +1238,20 @@ impl InkwellShell {
         };
         div().absolute().top(px(0.)).left(px(0.)).size_full().occlude()
             .flex().flex_col().bg(theme.editor()).track_focus(&self.settings_focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" { this.close_settings(cx); }
+            .tab_group()
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                match event.keystroke.key.as_str() {
+                    "escape" => this.close_settings(cx),
+                    "tab" => {
+                        if event.keystroke.modifiers.shift {
+                            window.focus_prev(cx);
+                        } else {
+                            window.focus_next(cx);
+                        }
+                        cx.stop_propagation();
+                    }
+                    _ => {}
+                }
             }))
             .child(chrome)
             .child(div().flex_1().min_h(px(0.)).flex().flex_row().min_w(px(0.)).child(left).child(right))
@@ -1289,14 +1318,6 @@ impl InkwellShell {
         self.refresh_editor_settings(window, cx);
     }
 
-    pub(super) fn cycle_editor_font(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let next = match self.data.settings.editorFont.as_str() {
-            "sans" => "serif",
-            "serif" => "mono",
-            _ => "sans",
-        };
-        self.set_editor_font(next, window, cx);
-    }
 
     pub(super) fn set_editor_size(&mut self, size: i64, window: &mut Window, cx: &mut Context<Self>) {
         self.data.settings.editorFontSize = size.clamp(10, 24);
@@ -1348,33 +1369,12 @@ impl InkwellShell {
         self.refresh_editor_settings(window, cx);
     }
 
-    pub(super) fn cycle_default_status(&mut self, direction: i32, window: &mut Window, cx: &mut Context<Self>) {
-        let order = ["none", "active", "onHold", "completed", "dropped"];
-        let current = self
-            .data
-            .settings
-            .defaultStatus
-            .as_str();
-        let idx = order
-            .iter()
-            .position(|s| *s == current)
-            .unwrap_or(0) as i32;
-        let next = order[((idx + direction + order.len() as i32) % order.len() as i32) as usize];
-        self.set_default_status(next, window, cx);
-    }
 
     pub(super) fn set_sort_order(&mut self, order: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.data.settings.sortOrder = order.to_string();
         self.refresh_editor_settings(window, cx);
     }
 
-    pub(super) fn cycle_sort_order(&mut self, direction: i32, window: &mut Window, cx: &mut Context<Self>) {
-        let order = ["updated", "created", "title"];
-        let current = self.data.settings.sortOrder.as_str();
-        let idx = order.iter().position(|s| *s == current).unwrap_or(0) as i32;
-        let next = order[((idx + direction + order.len() as i32) % order.len() as i32) as usize];
-        self.set_sort_order(next, window, cx);
-    }
 }
 
 #[cfg(test)]

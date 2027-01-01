@@ -8,6 +8,7 @@ impl InkwellShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.settings_open = false;
         self.open_menu_at(entries, position, window, cx);
     }
 
@@ -24,10 +25,10 @@ impl InkwellShell {
             bounds.origin.x + bounds.size.width / 2.0,
             bounds.origin.y + bounds.size.height,
         );
-        self.open_menu_at(entries, anchor, window, cx);
+        self.open_menu(entries, anchor, window, cx);
     }
 
-    fn open_menu_at(
+    pub(super) fn open_menu_at(
         &mut self,
         entries: Vec<MenuEntry>,
         position: Point<Pixels>,
@@ -36,7 +37,6 @@ impl InkwellShell {
     ) {
         self.capture_overlay_focus(window, cx);
         self.link_picker_open = false;
-        self.settings_open = false;
         self.menu = Some(AppMenu {
             x: position.x.into(),
             y: position.y.into(),
@@ -115,6 +115,15 @@ impl InkwellShell {
         cx: &mut Context<Self>,
     ) {
         match action {
+            MenuAction::SetBackupInterval(minutes) => {
+                self.data.settings.backupIntervalMinutes = minutes;
+                self.persist();
+                self.check_automatic_backup(cx);
+                cx.notify();
+            }
+            MenuAction::SetEditorFont(font) => self.set_editor_font(font, window, cx),
+            MenuAction::SetDefaultStatus(status) => self.set_default_status(status, window, cx),
+            MenuAction::SetSortOrder(order) => self.set_sort_order(order, window, cx),
             MenuAction::SetView(view) => self.set_view(view, window, cx),
             MenuAction::NewNoteInBook(book) => {
                 self.view = View::Notebook(book.clone());
