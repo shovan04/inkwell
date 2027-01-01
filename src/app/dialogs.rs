@@ -99,6 +99,7 @@ impl InkwellShell {
             }
         };
         self.settings_open = false;
+        let manage_tags = matches!(state, DialogState::ManageTags);
         let placeholder = match &state {
             DialogState::NewTag | DialogState::RenameTag { .. } => "e.g. research",
             _ => "e.g. Reading list",
@@ -113,7 +114,11 @@ impl InkwellShell {
         self.dialog_color = color;
         self.dialog_target = target;
         self.dialog_error = None;
-        let focus = self.dialog_editor.read(cx).focus_handle_ref().clone();
+        let focus = if manage_tags {
+            self.dialog_focus.clone()
+        } else {
+            self.dialog_editor.read(cx).focus_handle_ref().clone()
+        };
         self.focus_after_open(focus, window, cx);
         cx.notify();
     }

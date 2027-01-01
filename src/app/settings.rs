@@ -104,7 +104,7 @@ impl InkwellShell {
     }
 
     fn format_local_time(ms: i64) -> String {
-        let Ok(dt) = time::OffsetDateTime::from_unix_timestamp_ms(ms) else {
+        let Ok(dt) = time::OffsetDateTime::from_unix_timestamp(ms / 1000) else {
             return "Unknown".to_string();
         };
         let offset = time::UtcOffset::local_offset_at(dt).unwrap_or_else(|_| time::UtcOffset::UTC);
@@ -126,7 +126,7 @@ impl InkwellShell {
         )
     }
 
-    fn data_section(&self, theme: &Theme, title: &str, children: Vec<AnyElement>) -> Div {
+    fn data_section(&self, theme: &Theme, title: &str, children: Vec<AnyElement>) -> AnyElement {
         div()
             .flex()
             .flex_col()
@@ -138,7 +138,7 @@ impl InkwellShell {
                     .text_size(px(12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text_2())
-                    .child(title),
+                    .child(title.to_string()),
             )
             .child(
                 div()
@@ -151,9 +151,10 @@ impl InkwellShell {
                     .overflow_hidden()
                     .children(children),
             )
+            .into_any_element()
     }
 
-    fn data_row(&self, theme: &Theme, label: &str, control: impl IntoElement) -> Div {
+    fn data_row(&self, theme: &Theme, label: &str, control: impl IntoElement) -> AnyElement {
         let description = match label {
             "Export backup" => "Save a complete JSON copy of your workspace.",
             "Import backup" => "Restore a workspace from a JSON backup.",
@@ -167,7 +168,7 @@ impl InkwellShell {
             .flex_wrap()
             .items_center()
             .justify_between()
-            .gap(px(8., 16.))
+            .gap(px(8.))
             .px(px(14.))
             .py(px(12.))
             .border_b_1()
@@ -195,6 +196,61 @@ impl InkwellShell {
                     }),
             )
             .child(control)
+            .into_any_element()
+    }
+
+    fn backup_controls(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let enabled = self.data.settings.automaticBackups;
+        let interval = self.data.settings.backupIntervalMinutes;
+        let (status_text, status_color) = if let Some(error) = &self.backup_error {
+            (
+                format!("Backup failed · {error}"),
+                theme.danger_text(),
+            )
+        } else if let Some(time) = self.last_backup {
+            (
+                format!("Last snapshot · {}", Self::format_local_time(time)),
+                theme.text_2(),
+            )
+        } else {
+            ("No snapshots yet".to_string(), theme.text_3())
+        };
+        let status = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                div()
+                    .max_w(px(360.))
+                    .text_size(px(11.5))
+                    .text_color(status_color)
+                    .child(status_text),
+            )
+            .child(self.primary_button(theme, "Back up now", |this, _, cx| this.make_snapshot(cx), cx));
+        div().flex().flex_col().gap(px(6.))
+            .child(self.setting_row(theme, "Automatic backups", self.setting_button(
+                theme, if enabled { "On" } else { "Off" },
+                |this, _, cx| {
+                    this.data.settings.automaticBackups = !this.data.settings.automaticBackups;
+                    this.persist();
+                    this.check_automatic_backup(cx);
+                    cx.notify();
+                }, cx)))
+            .child(self.setting_row(theme, "Backup interval", self.setting_button(
+                theme, &format!("{interval} min"),
+                |this, _, cx| {
+                    this.data.settings.backupIntervalMinutes = match this.data.settings.backupIntervalMinutes {
+                        10 => 30, 30 => 60, _ => 10,
+                    };
+                    this.persist();
+                    this.check_automatic_backup(cx);
+                    cx.notify();
+                }, cx)))
+            .child(self.setting_row(theme, "Snapshot status", status))
+            .child(div().px(px(4.)).text_size(px(11.)).text_color(theme.text_3())
+                .child("Snapshots run while Inkwell is open. Keeps 24 recent snapshots and 7 daily copies."))
+            .into_any_element()
     }
 
     fn path_control(
@@ -769,41 +825,46 @@ impl InkwellShell {
                                 .flex_wrap()
                                 .items_center()
                                 .gap(px(8.))
-                                .child({
-                                    let (text, color) = if let Some(error) = &self.backup_error {
-                                        (
-                                            format!("Backup failed · {error}"),
-                                            theme.danger_text(),
-                                        )
-                                    } else if let Some(time) = self.last_backup {
-                                        (
-                                            format!("Last snapshot · {}", Self::format_local_time(time)),
-                                            theme.text_2(),
-                                        )
-                                    } else {
-                                        ("No snapshots yet".to_string(), theme.text_3())
-                                    };
+                                .child(
                                     div()
                                         .max_w(px(380.))
                                         .text_size(px(11.5))
-                                        .text_color(color)
-                                        .child(text)
-                                },
-                                ),
-                                self.primary_button(
+                                        .text_color({
+                                            if self.backup_error.is_some() {
+                                                theme.danger_text()
+                                            } else if self.last_backup.is_some() {
+                                                theme.text_2()
+                                            } else {
+                                                theme.text_3()
+                                            }
+                                        })
+                                        .child({
+                                            if let Some(error) = &self.backup_error {
+                                                format!("Backup failed · {error}")
+                                            } else if let Some(time) = self.last_backup {
+                                                format!(
+                                                    "Last snapshot · {}",
+                                                    Self::format_local_time(time)
+                                                )
+                                            } else {
+                                                "No snapshots yet".to_string()
+                                            }
+                                        }),
+                                )
+                                .child(self.primary_button(
                                     theme,
                                     "Back up now",
                                     |this, _, cx| this.make_snapshot(cx),
                                     cx,
-                                ),
+                                )),
                         ),
                         div()
                             .px(px(14.))
                             .py(px(10.))
                             .text_size(px(11.))
                             .text_color(theme.text_3())
-                            .child("Snapshots run while Inkwell is open. Keeps 24 recent snapshots and 7 daily copies."),
-                        ),
+                            .child("Snapshots run while Inkwell is open. Keeps 24 recent snapshots and 7 daily copies.")
+                            .into_any_element(),
                         self.data_row(theme, "Export backup", export_button),
                         self.data_row(theme, "Import backup", import_button),
                     ],
@@ -891,20 +952,28 @@ impl InkwellShell {
             SettingsTab::Plugins => div().flex().flex_col().gap(px(14.))
                 .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text()).child("Plugins"))
-                .child(div().flex().flex_col().gap(px(8.)).p(px(16.))
-                    .rounded(px(9.)).bg(theme.elevated()).border_1().border_color(theme.border_subtle())
-                    .child(div().flex().items_center().gap(px(8.))
-                        .child(icon_color(LucideIcon::Puzzle, 18., theme.accent_text()))
-                        .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.text()).child("No plugin manager in this build")))
-                    .child(div().text_size(px(12.)).text_color(theme.text_2())
-                        .child("Inkwell currently opens notes, notebooks, and templates without a plugin runtime."))
-                    .child(div().text_size(px(12.)).text_color(theme.text_3())
-                        .child("Plugin installation, the marketplace, and plugin APIs are not available yet. Nothing is downloaded or executed.")),
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .p(px(16.))
+                        .rounded(px(9.))
+                        .bg(theme.elevated())
+                        .border_1()
+                        .border_color(theme.border_subtle())
+                        .child(div().flex().items_center().gap(px(8.))
+                            .child(icon_color(LucideIcon::Puzzle, 18., theme.accent_text()))
+                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.text()).child("No plugin manager in this build")))
+                        .child(div().text_size(px(12.)).text_color(theme.text_2())
+                            .child("Inkwell currently opens notes, notebooks, and templates without a plugin runtime."))
+                        .child(div().text_size(px(12.)).text_color(theme.text_3())
+                            .child("Plugin installation, the marketplace, and plugin APIs are not available yet. Nothing is downloaded or executed."))
+                        .child(div().text_size(px(12.)).text_color(theme.text_3())
+                            .child("Plugins can be added in a future release.")),
                 )
-                .child(div().text_size(px(12.)).text_color(theme.text_3())
-                    .child("Plugins can be added in a future release.")),
-            )
+                .into_any_element(),
             SettingsTab::About => div().flex().flex_col().gap(px(14.))
                 .child(div().flex().items_center().gap(px(16.)).p(px(20.))
                     .rounded(px(12.)).bg(theme.elevated()).border_1().border_color(theme.border_subtle())

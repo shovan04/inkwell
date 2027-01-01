@@ -1,5 +1,25 @@
 use super::*;
 
+fn custom_menu_width(entries: &[MenuEntry]) -> f32 {
+    let mut width = 190.0f32;
+    for entry in entries {
+        if let MenuEntry::Item {
+            label,
+            hint,
+            ..
+        } = entry
+        {
+            let label_chars = label.chars().count() as f32;
+            let mut w = 24.0 + 15.0 + 8.0 + label_chars * 6.8 + 8.0;
+            if let Some(hint) = hint {
+                w = w.max(24.0 + 15.0 + 8.0 + label_chars * 6.8 + 8.0 + hint.chars().count() as f32 * 5.8 + 8.0);
+            }
+            width = width.max(w);
+        }
+    }
+    width.clamp(190.0, 360.0)
+}
+
 impl InkwellShell {
     pub(super) fn render_palette(&self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let theme = self.current_theme();
@@ -167,6 +187,7 @@ impl InkwellShell {
             .h_full()
             .bg(rgba(0x00000080))
             .occlude()
+            .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, _| {}))
             .child(
                 div()
                     .flex()
@@ -202,7 +223,7 @@ impl InkwellShell {
             )
     }
 
-    pub(super) fn render_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_menu(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(menu) = &self.menu else {
             return div().into_any_element();
         };
@@ -373,28 +394,45 @@ impl InkwellShell {
                 }
             }
         }
-        deferred(anchored()
-            .position(point(px(menu.x), px(menu.y)))
-            .snap_to_window()
+        let width = custom_menu_width(&menu.entries);
+        let max_x = (window.bounds().size.width.as_f32() - width - 16.).max(8.);
+        let x = menu.x.min(max_x);
+        let max_y = (window.bounds().size.height.as_f32() - 600. - 16.).max(8.);
+        let y = menu.y.min(max_y);
+        let card = div()
+            .id("context-menu")
+            .max_h(px(600.))
+            .overflow_y_scroll()
+            .w(px(width))
+            .flex()
+            .flex_col()
+            .p(px(5.))
+            .bg(theme.elevated())
+            .border_1()
+            .border_color(theme.border())
+            .shadow_lg()
+            .rounded(px(10.))
+            .track_focus(&self.menu_focus)
+            .on_key_down(cx.listener(Self::menu_key_down))
+            .children(items);
+        div()
+            .absolute()
+            .top(px(0.))
+            .left(px(0.))
+            .w_full()
+            .h_full()
             .child(
                 div()
-                    .id("context-menu")
-                    .max_h(px(600.))
-                    .overflow_y_scroll()
-                    .w(px(240.))
-                    .flex()
-                    .flex_col()
-                    .p(px(4.))
-                    .bg(theme.elevated())
-                    .border_1()
-                    .border_color(theme.border())
-                    .shadow_lg()
-                    .rounded(px(10.))
-                    .track_focus(&self.menu_focus)
-                    .on_key_down(cx.listener(Self::menu_key_down))
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
-                    .children(items),
-            ))
+                    .absolute()
+                    .top(px(0.))
+                    .left(px(0.))
+                    .w_full()
+                    .h_full()
+                    .bg(rgba(0x00000000))
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_menu(cx))),
+            )
+            .child(div().absolute().left(px(x)).top(px(y)).child(card))
             .into_any_element()
     }
 
@@ -733,10 +771,11 @@ impl InkwellShell {
             .p(px(24.))
             .bg(rgba(0x00000080))
             .occlude()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_template_picker(cx)))
+            .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, _| {}))
             .child(
                 div()
                     .id("template-picker-card")
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_template_picker(cx)))
                     .w(px(900.))
                     .max_w_full()
                     .h(px(580.))
@@ -951,10 +990,11 @@ impl InkwellShell {
             .p(px(24.))
             .bg(rgba(0x00000080))
             .occlude()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_link_picker(cx)))
+            .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, _| {}))
             .child(
                 div()
                     .id("link-picker-card")
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_link_picker(cx)))
                     .w(px(520.))
                     .max_w_full()
                     .h(px(420.))
@@ -1078,14 +1118,15 @@ impl InkwellShell {
             .p(px(24.))
             .bg(rgba(0x00000080))
             .occlude()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.close_dialog(cx);
-            }))
+            .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, _| {}))
             .child(
                 div()
                     .id("dialog-card")
                     .track_focus(&self.dialog_focus)
                     .capture_key_down(cx.listener(Self::dialog_key_down))
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        this.close_dialog(cx);
+                    }))
                     .w(px(460.))
                     .max_w_full()
                     .flex()

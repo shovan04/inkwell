@@ -359,8 +359,12 @@ impl InkwellShell {
                         window.focus(&this.search_focus, cx);
                         cx.notify();
                     }))
-                    .h(px(32.)).px(px(9.)).rounded(px(7.)).bg(theme.input())
-                    .border_1().border_color(theme.border_subtle()).flex().items_center().gap(px(7.))
+                    .h(px(32.)).px(px(10.)).rounded(px(7.)).bg(theme.input())
+                    .border_1().border_color(if self.search_focus.is_focused(window) {
+                        theme.accent()
+                    } else {
+                        theme.border_subtle()
+                    }).flex().items_center().gap(px(7.))
                     .child(icon_color(LucideIcon::Search, 14., theme.text_3()))
                     .child(div().flex_1().text_size(px(12.5))
                         .text_color(if query.is_empty() { theme.text_3() } else { theme.text() })
@@ -640,9 +644,8 @@ impl InkwellShell {
             .flex()
             .items_center()
             .gap(px(7.))
-            .h(px(30.))
-            .px(px(8.))
-            .pl(px(9.))
+            .h(px(32.))
+            .px(px(10.))
             .rounded(px(7.))
             .bg(theme.input())
             .border_1()
@@ -1094,7 +1097,7 @@ impl InkwellShell {
             .items_center()
             .justify_between()
             .gap(px(8.))
-            .px(px(14.))
+            .px(px(16.))
             .border_t_1()
             .border_color(theme.border_subtle())
             .text_size(px(11.))

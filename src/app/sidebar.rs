@@ -523,27 +523,27 @@ impl InkwellShell {
         let footer = div()
             .flex_none()
             .flex_shrink_0()
+            .h(px(32.))
             .flex()
-            .flex_col()
+            .items_center()
+            .justify_between()
             .gap(px(4.))
-            .px(px(8.))
-            .py(px(6.))
+            .px(px(6.))
             .border_t_1()
             .border_color(theme.border_subtle())
             .child(
                 div()
                     .id("sidebar-save-status")
-                    .w_full()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
-                    .px(px(4.))
-                    .py(px(2.))
-                    .rounded(px(4.))
+                    .gap(px(5.))
+                    .h(px(28.))
+                    .px(px(6.))
+                    .rounded(px(6.))
                     .text_size(px(11.5))
                     .text_color(theme.text_3())
                     .child(lucide(LucideIcon::CircleCheck).size(px(13.)).text_color(theme.success()))
-                    .child("Autosave on")
+                    .child("Autosave")
                     .on_click(cx.listener(|this, _, _window, cx| {
                         this.persist();
                         this.push_toast("Workspace saved", ToastKind::Success, cx);
@@ -553,73 +553,59 @@ impl InkwellShell {
                 div()
                     .flex()
                     .items_center()
-                    .justify_between()
+                    .gap(px(2.))
                     .child(
                         div()
                             .id("sidebar-commands")
                             .flex()
                             .items_center()
-                            .gap(px(4.))
+                            .justify_center()
                             .h(px(28.))
-                            .px(px(8.))
+                            .px(px(6.))
                             .rounded(px(6.))
-                            .text_size(px(11.5))
                             .text_color(theme.text_3())
                             .cursor_pointer()
                             .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
-                            .child(icon_color(LucideIcon::Command, 12., theme.text_3()))
-                            .child("K")
-                            .child(
-                                div()
-                                    .text_size(px(10.))
-                                    .text_color(theme.text_4())
-                                    .child("Commands"),
-                            )
+                            .child(icon_color(LucideIcon::Command, 14., theme.text_3()))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_palette_with_query("", window, cx);
                             })),
                     )
                     .child(
                         div()
+                            .id("sidebar-settings")
+                            .h(px(28.))
+                            .px(px(6.))
+                            .rounded(px(6.))
                             .flex()
                             .items_center()
-                            .gap(px(4.))
-                            .child(
-                                div()
-                                    .id("sidebar-settings")
-                                    .h(px(28.))
-                                    .px(px(8.))
-                                    .rounded(px(6.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_color(theme.text_3())
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
-                                    .child(icon_color(LucideIcon::Settings, 16., theme.text_3()))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_settings(window, cx);
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .id("sidebar-hide")
-                                    .h(px(28.))
-                                    .px(px(8.))
-                                    .rounded(px(6.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_color(theme.text_3())
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
-                                    .child(icon_color(LucideIcon::PanelLeftClose, 16., theme.text_3()))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.data.settings.sidebarVisible = false;
-                                        this.persist();
-                                        cx.notify();
-                                    })),
-                            ),
+                            .justify_center()
+                            .text_color(theme.text_3())
+                            .cursor_pointer()
+                            .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+                            .child(icon_color(LucideIcon::Settings, 15., theme.text_3()))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_settings(window, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("sidebar-hide")
+                            .h(px(28.))
+                            .px(px(6.))
+                            .rounded(px(6.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(theme.text_3())
+                            .cursor_pointer()
+                            .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+                            .child(icon_color(LucideIcon::PanelLeftClose, 15., theme.text_3()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.data.settings.sidebarVisible = false;
+                                this.persist();
+                                cx.notify();
+                            })),
                     ),
             );
         let sidebar = div()

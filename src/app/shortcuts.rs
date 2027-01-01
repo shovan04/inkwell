@@ -15,9 +15,19 @@ impl InkwellShell {
         }
         if self.dialog.is_some()
             || self.menu.is_some()
-            || self.settings_open
             || self.template_picker_open
             || self.link_picker_open
+        {
+            return;
+        }
+        if self.settings_open
+            && !matches!(
+                id,
+                ShortcutId::Fullscreen
+                    | ShortcutId::Zoom
+                    | ShortcutId::Minimize
+                    | ShortcutId::BringAllToFront
+            )
         {
             return;
         }

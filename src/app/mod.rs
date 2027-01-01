@@ -1741,7 +1741,7 @@ impl Render for InkwellShell {
             root = root.child(self.render_palette(cx));
         }
         if self.menu.is_some() {
-            root = root.child(self.render_menu(cx));
+            root = root.child(self.render_menu(window, cx));
         }
         if self.settings_open {
             root = root.child(self.render_settings(window, cx));

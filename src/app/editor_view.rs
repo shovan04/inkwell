@@ -538,12 +538,9 @@ impl InkwellShell {
                     .flex_1()
                     .min_w(px(0.))
                     .h(px(32.))
+                    .px(px(6.))
                     .rounded(px(6.))
-                    .when(title_focused, |el| {
-                        el.bg(theme.input())
-                            .border_1()
-                            .border_color(theme.accent())
-                    })
+                    .when(title_focused, |el| el.bg(theme.accent_soft()))
                     .child(self.title_editor.clone()),
             );
         if !read_only {
@@ -778,7 +775,7 @@ impl InkwellShell {
         };
         let mut status = div()
             .flex_none()
-            .h(px(27.))
+            .h(px(32.))
             .flex()
             .items_center()
             .gap(px(14.))
