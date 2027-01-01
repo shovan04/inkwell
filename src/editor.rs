@@ -458,6 +458,32 @@ impl TextEditor {
         self.config.next_focus = next;
     }
 
+    pub fn find_next(&mut self, query: &str, window: &Window, cx: &mut Context<Self>) -> bool {
+        let needle = query.to_lowercase();
+        if needle.is_empty() {
+            return false;
+        }
+        let content = self.content.clone();
+        let lower = content.to_lowercase();
+        let mut from = self.cursor_offset().min(content.len());
+        loop {
+            if let Some(rel) = lower[from..].find(&needle) {
+                let start = from + rel;
+                let end = (start + needle.len()).min(content.len());
+                self.selected_range = start..end;
+                self.selection_reversed = false;
+                self.desired_col = None;
+                window.notify_text_selection_changed(&self.focus_handle);
+                cx.notify();
+                return true;
+            }
+            if from == 0 {
+                return false;
+            }
+            from = 0;
+        }
+    }
+
     pub fn selection(&self) -> Range<usize> {
         self.selected_range.clone()
     }

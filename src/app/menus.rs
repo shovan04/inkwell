@@ -221,6 +221,26 @@ impl InkwellShell {
             MenuAction::DeleteTemplate(note_id) => self.delete_template(&note_id, window, cx),
             MenuAction::OpenWorkspace(id) => self.open_workspace(id, window, cx),
             MenuAction::ExitWorkspace => self.exit_workspace(window, cx),
+            MenuAction::ImportBackup => self.import_backup_dialog(window, cx),
+            MenuAction::ImportMarkdownFiles => self.import_markdown_files(window, cx),
+            MenuAction::ImportMarkdownFolder => self.import_markdown_folder(window, cx),
+            MenuAction::ExportBackup => match self.export_backup(cx) {
+                Ok(Some(path)) => self.push_toast(
+                    format!("Backup exported to {path}"),
+                    ToastKind::Success,
+                    cx,
+                ),
+                Ok(None) => {}
+                Err(err) => self.push_toast(format!("Could not export backup: {err}"), ToastKind::Error, cx),
+            },
+            MenuAction::CloseWindow => cx.quit(),
+            MenuAction::SetEditorMode(mode) => self.set_editor_mode(mode, window, cx),
+            MenuAction::OpenNote(id) => {
+                self.select_note(Some(id.clone()), window, cx);
+                self.set_view(View::Note(id), window, cx);
+            }
+            MenuAction::OpenNotebook(id) => self.set_view(View::Notebook(id), window, cx),
+            MenuAction::ManageTags => self.open_dialog(DialogState::ManageTags, window, cx),
         }
     }
 

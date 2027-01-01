@@ -53,6 +53,7 @@ pub struct ThemeAppearance {
 
 fn backup_enabled_default() -> bool { true }
 fn backup_interval_default() -> u64 { 10 }
+fn note_list_visible_default() -> bool { true }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[allow(non_snake_case)]
@@ -74,6 +75,8 @@ pub struct Settings {
     pub collapsedBooks: std::collections::HashMap<String, bool>,
     pub sortOrder: String,
     pub sidebarVisible: bool,
+    #[serde(default = "note_list_visible_default")]
+    pub noteListVisible: bool,
     #[serde(default = "backup_enabled_default")]
     pub automaticBackups: bool,
     #[serde(default = "backup_interval_default")]
@@ -135,6 +138,7 @@ mod tests {
             .notes
             .iter()
             .any(|n| n.deletedAt.is_some() && n.trashedFromBookId.is_some()));
+        assert!(data.settings.noteListVisible);
     }
 }
 

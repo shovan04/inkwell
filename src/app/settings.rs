@@ -209,6 +209,25 @@ impl InkwellShell {
                 ))
                 .child(self.setting_row(
                     theme,
+                    "Note List",
+                    self.setting_button(
+                        theme,
+                        if self.data.settings.noteListVisible {
+                            "Hide note list"
+                        } else {
+                            "Show note list"
+                        },
+                        |this, window, cx| {
+                            this.data.settings.noteListVisible =
+                                !this.data.settings.noteListVisible;
+                            this.refresh_editor_settings(window, cx);
+                        },
+                        cx,
+                    )
+                    .into_any_element(),
+                ))
+                .child(self.setting_row(
+                    theme,
                     "Appearance",
                     div()
                         .flex()
@@ -712,30 +731,40 @@ impl InkwellShell {
                 .into_any_element());
         }
         let content = self.render_settings_content(self.settings_tab, &theme, window, cx);
+        let left = div().w(px(232.)).flex_none().h_full().bg(theme.sidebar())
+            .flex().flex_col().px(px(10.)).pt(px(44.)).pb(px(14.)).gap(px(4.))
+            .child(div().px(px(10.)).pb(px(16.)).text_size(px(19.))
+                .font_weight(FontWeight::BOLD).text_color(theme.text()).child("Preferences"))
+            .child(div().id("settings-navigation").flex_1().min_h(px(0.)).overflow_y_scroll().flex().flex_col()
+                .gap(px(3.)).children(tab_buttons))
+            .child(div().border_t_1().border_color(theme.border_subtle()).pt(px(10.))
+                .px(px(8.)).text_size(px(11.)).text_color(theme.text_3()).child("esc  closes preferences"));
+        let right = div().flex_1().min_w(px(0.)).h_full().flex().flex_col()
+            .child(div().flex_none().h(px(46.)).px(px(20.)).flex().items_center().justify_between()
+                .border_b_1().border_color(theme.border_subtle())
+                .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text()).child(self.settings_tab.label()))
+                .child(div().id("settings-close").size(px(28.)).rounded(px(6.)).flex().items_center()
+                    .justify_center().cursor_pointer().hover(|s| s.bg(theme.hover()))
+                    .child(icon_color(LucideIcon::X, 16., theme.text_2()))
+                    .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx)))))
+            .child(div().id("settings-content").flex_1().min_h(px(0.)).overflow_y_scroll()
+                .track_scroll(&self.settings_scroll)
+                .child(div().w_full().max_w(px(760.)).mx_auto().px(px(24.)).py(px(24.)).child(content)));
+        let chrome = if window.is_fullscreen() || window.is_simple_fullscreen() {
+            div()
+        } else {
+            self.chrome_strip(rgba(0x00000000), cx)
+                .absolute()
+                .left(px(0.))
+                .top(px(0.))
+        };
         div().absolute().top(px(0.)).left(px(0.)).size_full().occlude()
-            .flex().bg(theme.editor()).track_focus(&self.settings_focus)
+            .flex().flex_col().bg(theme.editor()).track_focus(&self.settings_focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" { this.close_settings(cx); }
             }))
-            .child(div().w(px(232.)).flex_none().h_full().bg(theme.sidebar())
-                .flex().flex_col().px(px(10.)).pt(px(44.)).pb(px(14.)).gap(px(4.))
-                .child(div().px(px(10.)).pb(px(16.)).text_size(px(19.))
-                    .font_weight(FontWeight::BOLD).text_color(theme.text()).child("Preferences"))
-                .child(div().id("settings-navigation").flex_1().min_h(px(0.)).overflow_y_scroll().flex().flex_col()
-                    .gap(px(3.)).children(tab_buttons))
-                .child(div().border_t_1().border_color(theme.border_subtle()).pt(px(10.))
-                    .px(px(8.)).text_size(px(11.)).text_color(theme.text_3()).child("esc  closes preferences")))
-            .child(div().flex_1().min_w(px(0.)).h_full().flex().flex_col()
-                .child(div().flex_none().h(px(46.)).px(px(20.)).flex().items_center().justify_between()
-                    .border_b_1().border_color(theme.border_subtle())
-                    .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text()).child(self.settings_tab.label()))
-                    .child(div().id("settings-close").size(px(28.)).rounded(px(6.)).flex().items_center()
-                        .justify_center().cursor_pointer().hover(|s| s.bg(theme.hover()))
-                        .child(icon_color(LucideIcon::X, 16., theme.text_2()))
-                        .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx)))))
-                .child(div().id("settings-content").flex_1().min_h(px(0.)).overflow_y_scroll()
-                    .track_scroll(&self.settings_scroll)
-                    .child(div().w_full().max_w(px(760.)).mx_auto().px(px(24.)).py(px(24.)).child(content))))
+            .child(chrome)
+            .child(div().flex_1().min_h(px(0.)).flex().flex_row().min_w(px(0.)).child(left).child(right))
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -28,6 +28,7 @@ impl InkwellShell {
                 TAG_COLORS[self.data.tags.len() % TAG_COLORS.len()].1.to_string(),
                 String::new(),
             ),
+            DialogState::ManageTags => (String::new(), String::new(), String::new(), String::new()),
             DialogState::RenameTag { id } => {
                 let tag = self.data.tags.iter().find(|t| &t.id == id);
                 (
@@ -187,6 +188,9 @@ impl InkwellShell {
                 if self.delete_notebook(&id, window, cx) {
                     self.close_dialog(cx);
                 }
+            }
+            DialogState::ManageTags => {
+                self.close_dialog(cx);
             }
             DialogState::NewTag => {
                 let name = clean_tag_name(&self.dialog_name);
@@ -410,6 +414,14 @@ impl InkwellShell {
                 "Create Tag".into(),
                 false,
                 !clean_tag_name(&self.dialog_name).is_empty(),
+            ),
+            DialogState::ManageTags => (
+                "Manage Tags".into(),
+                "Rename, delete, or create tags.".into(),
+                LucideIcon::Hash,
+                "Done".into(),
+                false,
+                true,
             ),
             DialogState::RenameTag { id } => {
                 let name = self
@@ -827,6 +839,127 @@ impl InkwellShell {
                     body = body.child(err);
                 }
                 body.into_any_element()
+            }
+            DialogState::ManageTags => {
+                let mut list = div().flex().flex_col().gap(px(4.));
+                if self.data.tags.is_empty() {
+                    list = list.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme.text_3())
+                            .child("No tags yet — create one to get started."),
+                    );
+                } else {
+                    for tag in &self.data.tags {
+                        let count = self
+                            .data
+                            .notes
+                            .iter()
+                            .filter(|n| n.tags.contains(&tag.id))
+                            .count();
+                        let rename_id = tag.id.clone();
+                        let delete_id = tag.id.clone();
+                        let color = parse_hex_color(&tag.color).unwrap_or(theme.accent());
+                        list = list.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .px(px(8.))
+                                .py(px(6.))
+                                .rounded(px(6.))
+                                .bg(theme.hover())
+                                .child(
+                                    div()
+                                        .w(px(9.))
+                                        .h(px(9.))
+                                        .rounded_full()
+                                        .bg(color),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .text_ellipsis()
+                                        .text_size(px(12.5))
+                                        .text_color(theme.text())
+                                        .child(tag.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(theme.text_3())
+                                        .child(count.to_string()),
+                                )
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!(
+                                            "manage-tag-rename-{}",
+                                            rename_id
+                                        )))
+                                        .px(px(8.))
+                                        .h(px(24.))
+                                        .rounded(px(5.))
+                                        .text_size(px(11.))
+                                        .text_color(theme.text_2())
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(theme.hover_strong()))
+                                        .child("Rename")
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.open_dialog(
+                                                DialogState::RenameTag {
+                                                    id: rename_id.clone(),
+                                                },
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!(
+                                            "manage-tag-delete-{}",
+                                            delete_id
+                                        )))
+                                        .px(px(8.))
+                                        .h(px(24.))
+                                        .rounded(px(5.))
+                                        .text_size(px(11.))
+                                        .text_color(theme.danger_text())
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(theme.danger_soft()))
+                                        .child("Delete")
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.open_dialog(
+                                                DialogState::DeleteTag {
+                                                    id: delete_id.clone(),
+                                                },
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                ),
+                        );
+                    }
+                }
+                list.child(
+                    div()
+                        .id("manage-tag-new")
+                        .px(px(10.))
+                        .h(px(28.))
+                        .rounded(px(6.))
+                        .flex()
+                        .items_center()
+                        .text_size(px(12.))
+                        .text_color(theme.accent_text())
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme.hover()))
+                        .child("+ New Tag…")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_dialog(DialogState::NewTag, window, cx);
+                        })),
+                )
+                .into_any_element()
             }
             DialogState::NewTag | DialogState::RenameTag { .. } => {
                 let mut body = div()

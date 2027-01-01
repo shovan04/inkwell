@@ -48,6 +48,20 @@ impl InkwellShell {
                 }
                 cx.notify();
             }
+            ShortcutId::ToggleNoteList => {
+                self.data.settings.noteListVisible = !self.data.settings.noteListVisible;
+                self.persist();
+                if self.data.settings.noteListVisible {
+                    window.focus(&self.list_focus, cx);
+                } else {
+                    window.focus(&self.root_focus, cx);
+                }
+                cx.notify();
+            }
+            ShortcutId::Fullscreen => window.toggle_fullscreen(),
+            ShortcutId::Minimize => window.minimize_window(),
+            ShortcutId::Zoom => window.zoom_window(),
+            ShortcutId::BringAllToFront => window.activate_window(),
             ShortcutId::DistractionFree => {
                 self.toggle_distraction_free(&ToggleDistractionFree, window, cx)
             }
@@ -63,6 +77,7 @@ impl InkwellShell {
                 self.search_global = !self.search_global;
                 cx.notify();
             }
+            ShortcutId::FindInNote => self.toggle_find(window, cx),
             ShortcutId::TogglePreview => self.toggle_editor_preview(window, cx),
             ShortcutId::Split => self.toggle_split_preview(window, cx),
             ShortcutId::Save => {

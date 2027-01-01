@@ -175,6 +175,32 @@ impl InkwellShell {
         }
     }
 
+    pub(super) fn search_cut(&mut self, cx: &mut Context<Self>) {
+        let text = self.search.clone();
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.search.clear();
+        self.selected_ids = self.selected_note_id.iter().cloned().collect();
+        cx.notify();
+    }
+
+    pub(super) fn search_copy(&mut self, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(self.search.clone()));
+    }
+
+    pub(super) fn search_paste(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            let clean = text.replace(['\n', '\r'], " ");
+            self.search.push_str(&clean);
+            self.selected_ids = self.selected_note_id.iter().cloned().collect();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn search_select_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.search_focus, cx);
+        cx.notify();
+    }
+
     pub(super) fn toggle_palette(&mut self, _: &TogglePalette, window: &mut Window, cx: &mut Context<Self>) {
         self.link_picker_open = false;
         self.settings_open = false;

@@ -268,7 +268,11 @@ impl InkwellShell {
             )
     }
 
-    pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    pub(super) fn render_sidebar(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl gpui::IntoElement {
         let theme = self.current_theme();
         let depths = notebook_depths(&self.data);
         let live_notes: Vec<&Note> = self
@@ -627,6 +631,11 @@ impl InkwellShell {
             .w(px(232.))
             .flex_shrink_0()
             .bg(theme.sidebar())
+            .child(if window.is_fullscreen() || window.is_simple_fullscreen() {
+                div()
+            } else {
+                self.chrome_strip(theme.sidebar(), cx)
+            })
             .child(nav)
             .child(footer);
         sidebar

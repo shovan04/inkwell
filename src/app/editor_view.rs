@@ -481,16 +481,28 @@ impl InkwellShell {
     ) -> AnyElement {
         self.scroll_caret_into_view(cx);
         let theme = self.current_theme();
+        let editor_chrome = !window.is_fullscreen()
+            && !self.data.settings.sidebarVisible
+            && !self.data.settings.noteListVisible;
         let Some(note) = self.selected_note().cloned() else {
-            return div()
+            let empty = div()
                 .flex_1()
                 .min_w(px(0.))
                 .h_full()
                 .bg(theme.editor())
+                .relative()
                 .flex()
                 .flex_col()
-                .child(self.render_empty_editor(cx))
-                .into_any_element();
+                .child(if editor_chrome {
+                    self.chrome_strip(theme.editor(), cx)
+                        .absolute()
+                        .left(px(0.))
+                        .top(px(0.))
+                } else {
+                    div()
+                })
+                .child(self.render_empty_editor(cx));
+            return empty.into_any_element();
         };
         let note_id = note.id.clone();
         let more_id = note_id.clone();
@@ -824,7 +836,199 @@ impl InkwellShell {
             .child(format!("{chars} chars"));
         section = section.child(status);
 
+        if self.find_open {
+            section = section.child(self.render_find_bar(&note, &theme, cx));
+        }
+
+        if editor_chrome {
+            section = section.child(
+                self.chrome_strip(theme.editor(), cx)
+                    .absolute()
+                    .left(px(0.))
+                    .top(px(0.)),
+            );
+        }
         section.into_any_element()
+    }
+
+    pub(super) fn toggle_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find_open {
+            self.find_open = false;
+            self.find_query.clear();
+            let focus = self.body_editor.read(cx).focus_handle_ref().clone();
+            window.focus(&focus, cx);
+            cx.notify();
+            return;
+        }
+        if self.selected_note().is_none() {
+            return;
+        }
+        let initial = {
+            let editor = self.body_editor.read(cx);
+            let selection = editor.selection();
+            if selection.is_empty() {
+                None
+            } else {
+                Some(editor.content()[selection].to_string())
+            }
+        };
+        self.find_query = initial.filter(|q| !q.is_empty()).unwrap_or_default();
+        self.find_open = true;
+        let focus = self.find_focus.clone();
+        window.focus(&focus, cx);
+        if !self.find_query.is_empty() {
+            self.run_find(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn run_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find_query.is_empty() {
+            return;
+        }
+        let query = self.find_query.clone();
+        self.body_editor
+            .update(cx, |ed, cx| ed.find_next(&query, window, cx));
+    }
+
+    pub(super) fn find_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ks = &event.keystroke;
+        match ks.key.as_str() {
+            "escape" => {
+                self.find_open = false;
+                self.find_query.clear();
+                let focus = self.body_editor.read(cx).focus_handle_ref().clone();
+                window.focus(&focus, cx);
+                cx.notify();
+                cx.stop_propagation();
+            }
+            "enter" | "return" | "\r" => {
+                self.run_find(window, cx);
+                cx.stop_propagation();
+            }
+            "backspace" | "delete" => {
+                self.find_query.pop();
+                self.run_find(window, cx);
+                cx.notify();
+                cx.stop_propagation();
+            }
+            _ => {
+                let command = ks.modifiers.platform || ks.modifiers.control;
+                if command || ks.modifiers.alt {
+                    return;
+                }
+                if let Some(text) = &ks.key_char {
+                    self.find_query.push_str(text);
+                    self.run_find(window, cx);
+                    cx.notify();
+                    cx.stop_propagation();
+                }
+            }
+        }
+    }
+
+    pub(super) fn render_find_bar(
+        &self,
+        note: &Note,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl gpui::IntoElement {
+        let query = self.find_query.clone();
+        let lower = note.body.to_lowercase();
+        let needle = query.to_lowercase();
+        let total = if needle.is_empty() {
+            0
+        } else {
+            lower.matches(&needle).count()
+        };
+        let selection = self.body_editor.read(cx).selection();
+        let current = if needle.is_empty() || total == 0 {
+            0
+        } else {
+            let before = lower[..selection.start.min(lower.len())].matches(&needle).count();
+            before + 1
+        };
+        let query_display = if query.is_empty() {
+            "Find in note".to_string()
+        } else {
+            query.clone()
+        };
+        div()
+            .absolute()
+            .top(px(8.))
+            .right(px(14.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px(px(6.))
+            .h(px(32.))
+            .rounded(px(8.))
+            .bg(theme.elevated())
+            .border_1()
+            .border_color(theme.border())
+            .shadow_sm()
+            .child(
+                div()
+                    .id("find-input")
+                    .track_focus(&self.find_focus)
+                    .on_key_down(cx.listener(|this, event, window, cx| {
+                        this.find_key_down(event, window, cx)
+                    }))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        window.focus(&this.find_focus, cx);
+                        cx.notify();
+                    }))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(8.))
+                    .h(px(24.))
+                    .rounded(px(5.))
+                    .bg(theme.input())
+                    .child(lucide(LucideIcon::Search).size(px(13.)).text_color(theme.text_3()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .text_size(px(12.))
+                            .text_color(if query.is_empty() { theme.text_3() } else { theme.text() })
+                            .child(query_display),
+                    )
+                    .when(total > 0, |el| {
+                        el.child(
+                            div()
+                                .id("find-count")
+                                .text_size(px(11.))
+                                .text_color(theme.text_3())
+                                .child(format!("{}/{}", current.min(total), total)),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("find-close")
+                            .size(px(20.))
+                            .rounded(px(4.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(theme.text_3())
+                            .cursor_pointer()
+                            .hover(|s| s.bg(theme.hover()))
+                            .child(icon_color(LucideIcon::X, 12., theme.text_3()))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.find_open = false;
+                                this.find_query.clear();
+                                let focus = this.body_editor.read(cx).focus_handle_ref().clone();
+                                window.focus(&focus, cx);
+                                cx.notify();
+                            })),
+                    ),
+            )
     }
 
     pub(super) fn render_tag_editor(

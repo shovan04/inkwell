@@ -204,7 +204,11 @@ impl InkwellShell {
         }))
     }
 
-    pub(super) fn render_templates_list(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_templates_list(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = self.current_theme();
         let entries = self.template_entries();
         let query = self.search.trim().to_lowercase();
@@ -294,6 +298,11 @@ impl InkwellShell {
             .flex()
             .flex_col()
             .overflow_hidden()
+            .pt(if !window.is_fullscreen() && !self.data.settings.sidebarVisible {
+                px(28.)
+            } else {
+                px(0.)
+            })
             .child(
                 div()
                     .flex()
@@ -340,6 +349,12 @@ impl InkwellShell {
             .child(div().flex_none().px(px(10.)).pb(px(8.))
                 .child(div().id("template-filter").track_focus(&self.search_focus)
                     .on_key_down(cx.listener(Self::search_key_down))
+                    .on_action(cx.listener(|this, _: &editor::Cut, _, cx| this.search_cut(cx)))
+                    .on_action(cx.listener(|this, _: &editor::Copy, _, cx| this.search_copy(cx)))
+                    .on_action(cx.listener(|this, _: &editor::Paste, _, cx| this.search_paste(cx)))
+                    .on_action(cx.listener(|this, _: &editor::SelectAll, window, cx| {
+                        this.search_select_all(window, cx)
+                    }))
                     .on_click(cx.listener(|this, _, window, cx| {
                         window.focus(&this.search_focus, cx);
                         cx.notify();
@@ -368,6 +383,16 @@ impl InkwellShell {
                     .children(rows),
             )
             .child(
+                if !window.is_fullscreen() && !self.data.settings.sidebarVisible {
+                    self.chrome_strip(theme.list(), cx)
+                        .absolute()
+                        .left(px(0.))
+                        .top(px(0.))
+                } else {
+                    div()
+                },
+            )
+            .child(
                 self.list_footer(
                     &theme,
                     "Select to preview",
@@ -380,15 +405,28 @@ impl InkwellShell {
     pub(super) fn render_template_detail(
         &self,
         blocks: &[Block],
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.current_theme();
+        let chrome = !window.is_fullscreen()
+            && !self.data.settings.sidebarVisible
+            && !self.data.settings.noteListVisible;
         let entry = self.template_selected_key.as_ref().and_then(|key|
             self.template_entries().into_iter().find(|entry| &entry.key == key));
         let Some(entry) = entry else {
-            return div().flex_1().size_full().bg(theme.editor()).flex()
+            let mut empty = div().flex_1().size_full().bg(theme.editor()).flex()
                 .items_center().justify_center().text_color(theme.text_3())
-                .child("Select a template to preview").into_any_element();
+                .child("Select a template to preview");
+            if chrome {
+                empty = empty.child(
+                    self.chrome_strip(theme.editor(), cx)
+                        .absolute()
+                        .left(px(0.))
+                        .top(px(0.)),
+                );
+            }
+            return empty.into_any_element();
         };
         let use_key = entry.key.clone();
         let edit_key = entry.key.clone();
@@ -409,7 +447,7 @@ impl InkwellShell {
                 .text_color(if primary { theme.accent_contrast() } else { theme.text() })
                 .child(label)
         };
-        div().flex_1().min_w(px(0.)).min_h(px(0.)).h_full().flex().flex_col().bg(theme.editor())
+        let detail = div().relative().flex_1().min_w(px(0.)).min_h(px(0.)).h_full().flex().flex_col().bg(theme.editor())
             .child(div().flex_none().px(px(20.)).py(px(12.)).flex().flex_col().gap(px(10.))
                 .border_b_1().border_color(theme.border_subtle())
                 .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD)
@@ -448,7 +486,16 @@ impl InkwellShell {
                     .child(div().px(px(12.)).py(px(9.)).text_size(px(11.)).text_color(theme.text_3()).child("PREVIEW"))
                     .child(div().id("template-preview-scroll").flex_1().min_h(px(0.))
                         .overflow_y_scroll().px(px(14.)).py(px(10.)).flex().flex_col().children(preview))))
-            .into_any_element()
+            .child(if chrome {
+                self.chrome_strip(theme.editor(), cx)
+                    .absolute()
+                    .left(px(0.))
+                    .top(px(0.))
+            } else {
+                div()
+            });
+
+        detail.into_any_element()
     }
 
     pub(super) fn sidebar_restore_control(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -484,7 +531,7 @@ impl InkwellShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if matches!(self.view, View::Templates) {
-            return self.render_templates_list(cx);
+            return self.render_templates_list(window, cx);
         }
         let theme = self.current_theme();
         let notes = self.visible_notes();
@@ -514,6 +561,11 @@ impl InkwellShell {
             .flex_col()
             .overflow_hidden()
             .min_w(px(0.))
+            .pt(if !window.is_fullscreen() && !self.data.settings.sidebarVisible {
+                px(28.)
+            } else {
+                px(0.)
+            })
             .child(
                 div()
                     .flex()
@@ -589,6 +641,12 @@ impl InkwellShell {
             .id("search-box")
             .track_focus(&self.search_focus)
             .on_key_down(cx.listener(Self::search_key_down))
+            .on_action(cx.listener(|this, _: &editor::Cut, _, cx| this.search_cut(cx)))
+            .on_action(cx.listener(|this, _: &editor::Copy, _, cx| this.search_copy(cx)))
+            .on_action(cx.listener(|this, _: &editor::Paste, _, cx| this.search_paste(cx)))
+            .on_action(cx.listener(|this, _: &editor::SelectAll, window, cx| {
+                this.search_select_all(window, cx)
+            }))
             .on_click(cx.listener(|this, _, window, cx| {
                 window.focus(&this.search_focus, cx);
                 cx.notify();
@@ -979,6 +1037,17 @@ impl InkwellShell {
                 .child("pinned on top")
         };
         panel = panel.child(self.list_footer(&theme, footer_text, Some(footer_right.into_any_element())));
+
+        panel = panel.child(
+            if !window.is_fullscreen() && !self.data.settings.sidebarVisible {
+                self.chrome_strip(theme.list(), cx)
+                    .absolute()
+                    .left(px(0.))
+                    .top(px(0.))
+            } else {
+                div()
+            },
+        );
 
         panel.into_any_element()
     }

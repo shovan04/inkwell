@@ -2,6 +2,7 @@ mod transfer;
 mod link_picker;
 mod template_actions;
 mod menus;
+mod menubar;
 mod tags;
 mod dialogs;
 mod organize;
@@ -22,7 +23,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight,
     HighlightStyle, KeyBinding, KeyDownEvent, MouseButton, Point, Render, Rgba, SharedString,
-    ScrollHandle, StyledText, Subscription, Window, Pixels,
+    ScrollHandle, StyledText, Subscription, TitlebarOptions, Window, Pixels,
     WindowBounds, WindowOptions, actions, anchored, deferred, div, point, prelude::*, px, relative,
     rgb, rgba, size,
 };
@@ -45,6 +46,7 @@ enum ShortcutId {
     TemplatePicker,
     Settings,
     ToggleSidebar,
+    ToggleNoteList,
     DistractionFree,
     ToggleAppearance,
     AllNotes,
@@ -52,6 +54,7 @@ enum ShortcutId {
     TrashView,
     SearchFocus,
     SearchGlobal,
+    FindInNote,
     TogglePreview,
     Split,
     Save,
@@ -77,6 +80,10 @@ enum ShortcutId {
     SelectAll,
     Back,
     Forward,
+    Fullscreen,
+    Minimize,
+    Zoom,
+    BringAllToFront,
 }
 
 actions!(
@@ -341,7 +348,7 @@ fn format_iso(ts: i64) -> String {
 
 /// The current view (what the note list shows).
 #[derive(Debug, Clone, PartialEq)]
-enum View {
+pub(crate) enum View {
     All,
     Pinned,
     Templates,
@@ -383,7 +390,7 @@ impl View {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum EditorMode {
+pub(crate) enum EditorMode {
     Edit,
     Split,
     Preview,
@@ -407,7 +414,7 @@ impl EditorMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MoveMode {
+pub(crate) enum MoveMode {
     Move,
     Restore,
 }
@@ -441,6 +448,7 @@ enum DialogState {
     RenameNotebook { id: String },
     DeleteNotebook { id: String },
     NewTag,
+    ManageTags,
     RenameTag { id: String },
     DeleteTag { id: String },
     EmptyTrash,
@@ -470,8 +478,8 @@ struct Toast {
     action: Option<(String, ToastAction)>,
 }
 
-#[derive(Debug, Clone)]
-enum MenuAction {
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum MenuAction {
     SetView(View),
     NewNoteInBook(String),
     TogglePin(String),
@@ -506,7 +514,20 @@ enum MenuAction {
     DeleteTemplate(String),
     OpenWorkspace(String),
     ExitWorkspace,
+    ImportBackup,
+    ImportMarkdownFiles,
+    ImportMarkdownFolder,
+    ExportBackup,
+    CloseWindow,
+    SetEditorMode(EditorMode),
+    OpenNote(String),
+    OpenNotebook(String),
+    ManageTags,
 }
+
+#[derive(Debug, Clone, PartialEq, gpui::Action)]
+#[action(namespace = inkwell, no_json)]
+pub struct AppMenuAction(pub MenuAction);
 
 #[derive(Debug, Clone)]
 enum MenuEntry {
@@ -1009,6 +1030,7 @@ struct InkwellShell {
     menu: Option<AppMenu>,
     menu_active: Option<usize>,
     menu_focus: FocusHandle,
+    native_menu_sig: u64,
     settings_open: bool,
     settings_tab: SettingsTab,
     settings_focus: FocusHandle,
@@ -1041,6 +1063,9 @@ struct InkwellShell {
     palette_scroll: ScrollHandle,
     search_focus: FocusHandle,
     list_focus: FocusHandle,
+    find_open: bool,
+    find_query: String,
+    find_focus: FocusHandle,
     sidebar_scroll: ScrollHandle,
     note_list_scroll: ScrollHandle,
     editor_scroll: ScrollHandle,
@@ -1158,6 +1183,7 @@ impl InkwellShell {
         let palette_focus = cx.focus_handle();
         let search_focus = cx.focus_handle();
         let list_focus = cx.focus_handle();
+        let find_focus = cx.focus_handle();
         let dialog_focus = cx.focus_handle();
 
         let menu_focus = cx.focus_handle();
@@ -1314,6 +1340,7 @@ impl InkwellShell {
             menu: None,
             menu_active: None,
             menu_focus,
+            native_menu_sig: 0,
             settings_open: false,
             settings_tab: SettingsTab::General,
             settings_focus,
@@ -1339,6 +1366,9 @@ impl InkwellShell {
             palette_scroll: ScrollHandle::new(),
             search_focus,
             list_focus,
+            find_open: false,
+            find_query: String::new(),
+            find_focus,
             sidebar_scroll: ScrollHandle::new(),
             note_list_scroll: ScrollHandle::new(),
             editor_scroll: ScrollHandle::new(),
@@ -1607,6 +1637,11 @@ impl InkwellShell {
 impl Render for InkwellShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.restore_overlay_focus_if_pending(window, cx);
+        let menu_sig = self.native_menu_signature(window);
+        if menu_sig != self.native_menu_sig && self.menu.is_none() {
+            self.native_menu_sig = menu_sig;
+            cx.set_menus(self.native_menus(window));
+        }
         let preview_needed = self.editor_mode != EditorMode::Edit;
         let body_snapshot = self
             .selected_note()
@@ -1630,6 +1665,9 @@ impl Render for InkwellShell {
             .on_action(cx.listener(|this, action: &RunShortcut, window, cx| {
                 this.run_shortcut(action.id, window, cx);
             }))
+            .on_action(cx.listener(|this, action: &AppMenuAction, window, cx| {
+                this.run_menu_action(action.0.clone(), window, cx);
+            }))
             .on_action(cx.listener(Self::open_settings_action))
             .flex()
             .flex_row()
@@ -1638,9 +1676,11 @@ impl Render for InkwellShell {
 
         if !self.distraction_free {
             if self.data.settings.sidebarVisible {
-                root = root.child(self.render_sidebar(cx));
+                root = root.child(self.render_sidebar(window, cx));
             }
-            root = root.child(self.render_list(window, cx));
+            if self.data.settings.noteListVisible {
+                root = root.child(self.render_list(window, cx));
+            }
         }
 
         let editor = if matches!(self.view, View::Templates) && self.selected_note_id.is_none() {
@@ -1648,42 +1688,49 @@ impl Render for InkwellShell {
                 .and_then(|key| self.template_entries().into_iter().find(|entry| &entry.key == key))
                 .map(|entry| entry.body).unwrap_or_default();
             let template_blocks = self.preview_blocks_for(&body);
-            self.render_template_detail(&template_blocks, cx)
+            self.render_template_detail(&template_blocks, window, cx)
         } else {
             self.render_editor(&blocks, window, cx).into_any_element()
         };
         if self.distraction_free {
-            root = root.justify_center().child(
+            let centered = div()
+                .w(px(860.))
+                .max_w_full()
+                .h_full()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .justify_end()
+                        .px(px(12.))
+                        .py(px(4.))
+                        .child(
+                            div()
+                                .id("exit-distraction-free")
+                                .px(px(8.))
+                                .py(px(4.))
+                                .rounded(px(5.))
+                                .text_size(px(12.))
+                                .text_color(self.current_theme().text_2())
+                                .cursor_pointer()
+                                .child("Exit focus mode")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.toggle_distraction_free(&ToggleDistractionFree, window, cx);
+                                })),
+                        ),
+                )
+                .child(div().flex_1().min_h(px(0.)).flex().child(editor));
+            let strip = if window.is_fullscreen() || window.is_simple_fullscreen() {
                 div()
-                    .w(px(860.))
-                    .max_w_full()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .justify_end()
-                            .px(px(12.))
-                            .py(px(4.))
-                            .child(
-                                div()
-                                    .id("exit-distraction-free")
-                                    .px(px(8.))
-                                    .py(px(4.))
-                                    .rounded(px(5.))
-                                    .text_size(px(12.))
-                                    .text_color(self.current_theme().text_2())
-                                    .cursor_pointer()
-                                    .child("Exit focus mode")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.toggle_distraction_free(&ToggleDistractionFree, window, cx);
-                                    })),
-                            ),
-                    )
-                    .child(div().flex_1().min_h(px(0.)).flex().child(editor)),
-            );
+            } else {
+                self.chrome_strip(bg_app(), cx)
+            };
+            root = root
+                .flex_col()
+                .child(strip)
+                .child(div().flex_1().min_h(px(0.)).flex().justify_center().child(centered));
         } else {
             root = root.child(editor);
         }
@@ -1708,6 +1755,23 @@ impl Render for InkwellShell {
         }
         root = root.child(self.render_toasts(cx));
         root
+    }
+}
+
+impl InkwellShell {
+    /// A full-width, app-owned drag strip for the macOS titlebar area.
+    ///
+    /// Traffic lights are native and overlay the left edge, so all interactive
+    /// elements live below this strip.
+    fn chrome_strip(&self, bg: Rgba, cx: &mut Context<Self>) -> Div {
+        div()
+            .w_full()
+            .h(px(28.))
+            .bg(bg)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, window, _| window.start_window_move()),
+            )
     }
 }
 
@@ -1763,12 +1827,21 @@ fn bind_shortcuts(cx: &mut App) {
     bind_mod!(cx, ShortcutId::TemplatePicker, "t");
     bind_mod!(cx, ShortcutId::Settings, "comma");
     bind_mod!(cx, ShortcutId::ToggleSidebar, "/");
+    bind_mod!(cx, ShortcutId::ToggleNoteList, "l", shift);
+    if cfg!(target_os = "macos") {
+        cx.bind_keys([
+            KeyBinding::new("cmd-ctrl-f", RunShortcut { id: ShortcutId::Fullscreen }, None),
+            KeyBinding::new("cmd-ctrl-m", RunShortcut { id: ShortcutId::Minimize }, None),
+            KeyBinding::new("cmd-ctrl-plus", RunShortcut { id: ShortcutId::Zoom }, None),
+        ]);
+    }
     bind_mod!(cx, ShortcutId::DistractionFree, "d", shift);
     bind_mod!(cx, ShortcutId::ToggleAppearance, "t", alt);
     bind_mod!(cx, ShortcutId::AllNotes, "1");
     bind_mod!(cx, ShortcutId::TemplatesView, "2");
     bind_mod!(cx, ShortcutId::TrashView, "3");
     bind_mod!(cx, ShortcutId::SearchFocus, "f", shift);
+    cx.bind_keys([KeyBinding::new("cmd-f", RunShortcut { id: ShortcutId::FindInNote }, None)]);
     bind_mod!(cx, ShortcutId::SearchGlobal, "f", shift, alt);
     bind_mod!(cx, ShortcutId::TogglePreview, "e");
     bind_mod!(cx, ShortcutId::Split, "p");
@@ -1823,6 +1896,11 @@ pub(crate) fn run() {
                 use gpui::{Menu, MenuItem};
                 cx.on_action(|_: &Quit, cx| cx.quit());
                 cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+                let _window_closed = cx.on_window_closed(|cx, _| {
+                    if cx.windows().is_empty() {
+                        cx.quit();
+                    }
+                });
                 cx.set_menus([
                     Menu::new("Inkwell").items([
                         MenuItem::action("Preferences…", RunShortcut { id: ShortcutId::Settings }),
@@ -1838,12 +1916,22 @@ pub(crate) fn run() {
                 ]);
             }
             let bounds = Bounds::centered(None, size(px(1360.), px(880.)), cx);
-            cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(1000.), px(640.))),
+            let mut options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(1000.), px(640.))),
+                ..Default::default()
+            };
+            #[cfg(target_os = "macos")]
+            {
+                options.titlebar = Some(TitlebarOptions {
+                    appears_transparent: true,
+                    traffic_light_position: Some(point(px(8.), px(12.))),
                     ..Default::default()
-                },
+                });
+                options.app_owns_titlebar_drag = true;
+            }
+            cx.open_window(
+                options,
                 |window, cx| {
                     let data = crate::persist::load();
                     // First run: persist the seed workspace (creates data.json
