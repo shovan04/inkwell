@@ -426,6 +426,7 @@ enum SettingsTab {
     Editing,
     Keymap,
     Data,
+    Plugins,
     About,
 }
 
@@ -437,6 +438,7 @@ impl SettingsTab {
             SettingsTab::Editing => "Editing",
             SettingsTab::Keymap => "Keymap",
             SettingsTab::Data => "Data & Backup",
+            SettingsTab::Plugins => "Plugins",
             SettingsTab::About => "About",
         }
     }
@@ -1770,7 +1772,15 @@ impl InkwellShell {
             .bg(bg)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|_, _, window, _| window.start_window_move()),
+                cx.listener(move |_, event: &gpui::MouseDownEvent, window, _| {
+                    if event.click_count >= 2 {
+                        // Native macOS zoom: fills the usable display and restores the
+                        // previous frame on the next double-click.
+                        window.zoom_window();
+                    } else {
+                        window.start_window_move();
+                    }
+                }),
             )
     }
 }
@@ -1893,7 +1903,6 @@ pub(crate) fn run() {
             bind_shortcuts(cx);
             #[cfg(target_os = "macos")]
             {
-                use gpui::{Menu, MenuItem};
                 cx.on_action(|_: &Quit, cx| cx.quit());
                 cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
                 let _window_closed = cx.on_window_closed(|cx, _| {
@@ -1901,19 +1910,6 @@ pub(crate) fn run() {
                         cx.quit();
                     }
                 });
-                cx.set_menus([
-                    Menu::new("Inkwell").items([
-                        MenuItem::action("Preferences…", RunShortcut { id: ShortcutId::Settings }),
-                        MenuItem::separator(),
-                        MenuItem::action("Quit Inkwell", Quit),
-                    ]),
-                    Menu::new("View").items([
-                        MenuItem::action("Toggle Sidebar", RunShortcut { id: ShortcutId::ToggleSidebar }),
-                        MenuItem::action("Toggle Preview", RunShortcut { id: ShortcutId::TogglePreview }),
-                        MenuItem::action("Toggle Split View", RunShortcut { id: ShortcutId::Split }),
-                        MenuItem::action("Toggle Focus Mode", RunShortcut { id: ShortcutId::DistractionFree }),
-                    ]),
-                ]);
             }
             let bounds = Bounds::centered(None, size(px(1360.), px(880.)), cx);
             let mut options = WindowOptions {

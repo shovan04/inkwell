@@ -249,23 +249,6 @@ impl InkwellShell {
             )
             .checked(self.distraction_free),
             MenuItem::separator(),
-            if window.is_fullscreen() {
-                MenuItem::action(
-                    "Exit Full Screen",
-                    RunShortcut {
-                        id: ShortcutId::Fullscreen,
-                    },
-                )
-                .checked(true)
-            } else {
-                MenuItem::action(
-                    "Enter Full Screen",
-                    RunShortcut {
-                        id: ShortcutId::Fullscreen,
-                    },
-                )
-                .checked(false)
-            },
         ];
         let view_menu = Menu::new("View").items(view_items);
 
@@ -282,6 +265,24 @@ impl InkwellShell {
                     id: ShortcutId::Zoom,
                 },
             ),
+            MenuItem::separator(),
+            if window.is_fullscreen() || window.is_simple_fullscreen() {
+                MenuItem::action(
+                    "Exit Full Screen",
+                    RunShortcut {
+                        id: ShortcutId::Fullscreen,
+                    },
+                )
+                .checked(true)
+            } else {
+                MenuItem::action(
+                    "Enter Full Screen",
+                    RunShortcut {
+                        id: ShortcutId::Fullscreen,
+                    },
+                )
+                .checked(false)
+            },
             MenuItem::separator(),
             MenuItem::action(
                 "Bring All to Front",

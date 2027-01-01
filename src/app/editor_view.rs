@@ -481,9 +481,7 @@ impl InkwellShell {
     ) -> AnyElement {
         self.scroll_caret_into_view(cx);
         let theme = self.current_theme();
-        let editor_chrome = !window.is_fullscreen()
-            && !self.data.settings.sidebarVisible
-            && !self.data.settings.noteListVisible;
+        let editor_strip = !window.is_fullscreen() && !window.is_simple_fullscreen();
         let Some(note) = self.selected_note().cloned() else {
             let empty = div()
                 .flex_1()
@@ -493,11 +491,8 @@ impl InkwellShell {
                 .relative()
                 .flex()
                 .flex_col()
-                .child(if editor_chrome {
+                .child(if editor_strip {
                     self.chrome_strip(theme.editor(), cx)
-                        .absolute()
-                        .left(px(0.))
-                        .top(px(0.))
                 } else {
                     div()
                 })
@@ -520,6 +515,10 @@ impl InkwellShell {
             .bg(theme.editor())
             .flex()
             .flex_col();
+
+        if editor_strip {
+            section = section.child(self.chrome_strip(theme.editor(), cx));
+        }
 
         if read_only {
             section = section.child(self.render_trash_banner(&note, &theme, cx));
@@ -840,14 +839,6 @@ impl InkwellShell {
             section = section.child(self.render_find_bar(&note, &theme, cx));
         }
 
-        if editor_chrome {
-            section = section.child(
-                self.chrome_strip(theme.editor(), cx)
-                    .absolute()
-                    .left(px(0.))
-                    .top(px(0.)),
-            );
-        }
         section.into_any_element()
     }
 

@@ -636,6 +636,19 @@ impl InkwellShell {
             } else {
                 self.chrome_strip(theme.sidebar(), cx)
             })
+            .child(
+                div()
+                    .id("sidebar-brand")
+                    .w_full()
+                    .px(px(8.))
+                    .py(px(7.))
+                    .flex()
+                    .items_center()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text())
+                    .child("Inkwell"),
+            )
             .child(nav)
             .child(footer);
         sidebar

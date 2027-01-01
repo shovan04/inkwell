@@ -298,10 +298,10 @@ impl InkwellShell {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .pt(if !window.is_fullscreen() && !self.data.settings.sidebarVisible {
-                px(28.)
-            } else {
+            .pt(if window.is_fullscreen() || window.is_simple_fullscreen() {
                 px(0.)
+            } else {
+                px(28.)
             })
             .child(
                 div()
@@ -383,7 +383,7 @@ impl InkwellShell {
                     .children(rows),
             )
             .child(
-                if !window.is_fullscreen() && !self.data.settings.sidebarVisible {
+                if !window.is_fullscreen() && !window.is_simple_fullscreen() {
                     self.chrome_strip(theme.list(), cx)
                         .absolute()
                         .left(px(0.))
@@ -409,23 +409,16 @@ impl InkwellShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.current_theme();
-        let chrome = !window.is_fullscreen()
-            && !self.data.settings.sidebarVisible
-            && !self.data.settings.noteListVisible;
+        let template_strip = !window.is_fullscreen() && !window.is_simple_fullscreen();
         let entry = self.template_selected_key.as_ref().and_then(|key|
             self.template_entries().into_iter().find(|entry| &entry.key == key));
         let Some(entry) = entry else {
             let mut empty = div().flex_1().size_full().bg(theme.editor()).flex()
-                .items_center().justify_center().text_color(theme.text_3())
-                .child("Select a template to preview");
-            if chrome {
-                empty = empty.child(
-                    self.chrome_strip(theme.editor(), cx)
-                        .absolute()
-                        .left(px(0.))
-                        .top(px(0.)),
-                );
+                .items_center().justify_center().text_color(theme.text_3());
+            if template_strip {
+                empty = empty.child(self.chrome_strip(theme.editor(), cx));
             }
+            empty = empty.child("Select a template to preview");
             return empty.into_any_element();
         };
         let use_key = entry.key.clone();
@@ -448,6 +441,7 @@ impl InkwellShell {
                 .child(label)
         };
         let detail = div().relative().flex_1().min_w(px(0.)).min_h(px(0.)).h_full().flex().flex_col().bg(theme.editor())
+            .child(if template_strip { self.chrome_strip(theme.editor(), cx) } else { div() })
             .child(div().flex_none().px(px(20.)).py(px(12.)).flex().flex_col().gap(px(10.))
                 .border_b_1().border_color(theme.border_subtle())
                 .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD)
@@ -485,15 +479,7 @@ impl InkwellShell {
                     .rounded(px(9.)).border_1().border_color(theme.border_subtle()).overflow_hidden()
                     .child(div().px(px(12.)).py(px(9.)).text_size(px(11.)).text_color(theme.text_3()).child("PREVIEW"))
                     .child(div().id("template-preview-scroll").flex_1().min_h(px(0.))
-                        .overflow_y_scroll().px(px(14.)).py(px(10.)).flex().flex_col().children(preview))))
-            .child(if chrome {
-                self.chrome_strip(theme.editor(), cx)
-                    .absolute()
-                    .left(px(0.))
-                    .top(px(0.))
-            } else {
-                div()
-            });
+                        .overflow_y_scroll().px(px(14.)).py(px(10.)).flex().flex_col().children(preview)))) ;
 
         detail.into_any_element()
     }
@@ -561,10 +547,10 @@ impl InkwellShell {
             .flex_col()
             .overflow_hidden()
             .min_w(px(0.))
-            .pt(if !window.is_fullscreen() && !self.data.settings.sidebarVisible {
-                px(28.)
-            } else {
+            .pt(if window.is_fullscreen() || window.is_simple_fullscreen() {
                 px(0.)
+            } else {
+                px(28.)
             })
             .child(
                 div()
@@ -1039,7 +1025,7 @@ impl InkwellShell {
         panel = panel.child(self.list_footer(&theme, footer_text, Some(footer_right.into_any_element())));
 
         panel = panel.child(
-            if !window.is_fullscreen() && !self.data.settings.sidebarVisible {
+            if !window.is_fullscreen() && !window.is_simple_fullscreen() {
                 self.chrome_strip(theme.list(), cx)
                     .absolute()
                     .left(px(0.))

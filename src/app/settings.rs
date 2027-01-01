@@ -103,41 +103,168 @@ impl InkwellShell {
             }))
     }
 
-    fn backup_controls(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let enabled = self.data.settings.automaticBackups;
-        let interval = self.data.settings.backupIntervalMinutes;
-        let status = if let Some(error) = &self.backup_error {
-            format!("Backup failed · {error}")
-        } else if let Some(time) = self.last_backup {
-            format!("Last snapshot · {}", format_iso(time))
-        } else {
-            "No snapshots yet".to_string()
+    fn format_local_time(ms: i64) -> String {
+        let Ok(dt) = time::OffsetDateTime::from_unix_timestamp_ms(ms) else {
+            return "Unknown".to_string();
         };
-        div().flex().flex_col().gap(px(6.))
-            .child(self.setting_row(theme, "Automatic backups", self.setting_button(
-                theme, if enabled { "On" } else { "Off" },
-                |this, _, cx| {
-                    this.data.settings.automaticBackups = !this.data.settings.automaticBackups;
-                    this.persist();
-                    this.check_automatic_backup(cx);
-                    cx.notify();
-                }, cx)))
-            .child(self.setting_row(theme, "Backup interval", self.setting_button(
-                theme, &format!("{interval} min"),
-                |this, _, cx| {
-                    this.data.settings.backupIntervalMinutes = match this.data.settings.backupIntervalMinutes {
-                        10 => 30, 30 => 60, _ => 10,
-                    };
-                    this.persist();
-                    this.check_automatic_backup(cx);
-                    cx.notify();
-                }, cx)))
-            .child(self.setting_row(theme, "Snapshot status", div().flex().items_center().gap(px(8.))
-                .child(div().text_size(px(11.)).text_color(theme.text_3()).child(status))
-                .child(self.setting_button(theme, "Back up now", |this, _, cx| this.make_snapshot(cx), cx))))
-            .child(div().px(px(4.)).text_size(px(11.)).text_color(theme.text_3())
-                .child("Snapshots run while Inkwell is open. Keeps 24 recent snapshots and 7 daily copies."))
+        let offset = time::UtcOffset::local_offset_at(dt).unwrap_or_else(|_| time::UtcOffset::UTC);
+        let dt = dt.to_offset(offset);
+        let (hour, ampm) = match dt.hour() {
+            0 => (12, "AM"),
+            1..=11 => (dt.hour(), "AM"),
+            12 => (12, "PM"),
+            _ => (dt.hour() - 12, "PM"),
+        };
+        format!(
+            "{} {}, {} at {}:{:02} {}",
+            dt.month(),
+            dt.day(),
+            dt.year(),
+            hour,
+            dt.minute(),
+            ampm
+        )
+    }
+
+    fn data_section(&self, theme: &Theme, title: &str, children: Vec<AnyElement>) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(0.))
+            .child(
+                div()
+                    .px(px(2.))
+                    .pb(px(6.))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text_2())
+                    .child(title),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .bg(theme.elevated())
+                    .border_1()
+                    .border_color(theme.border_subtle())
+                    .rounded(px(9.))
+                    .overflow_hidden()
+                    .children(children),
+            )
+    }
+
+    fn data_row(&self, theme: &Theme, label: &str, control: impl IntoElement) -> Div {
+        let description = match label {
+            "Export backup" => "Save a complete JSON copy of your workspace.",
+            "Import backup" => "Restore a workspace from a JSON backup.",
+            "Import Markdown" => "Import individual Markdown files as notes.",
+            "Import Folder" => "Import Markdown notes from a folder.",
+            "Reset workspace" => "Replace the current workspace with the demo data.",
+            _ => "",
+        };
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(8., 16.))
+            .px(px(14.))
+            .py(px(12.))
+            .border_b_1()
+            .border_color(theme.border_subtle())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(theme.text())
+                            .child(label.to_string()),
+                    )
+                    .when(!description.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(theme.text_3())
+                                .child(description),
+                        )
+                    }),
+            )
+            .child(control)
+    }
+
+    fn path_control(
+        &self,
+        theme: &Theme,
+        path: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let copy_path = path.clone();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .flex_1()
+            .min_w(px(120.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .text_size(px(11.))
+                    .font_family("Menlo")
+                    .text_color(theme.text_3())
+                    .child(path),
+            )
+            .child(
+                div()
+                    .id("copy-path")
+                    .flex_none()
+                    .h(px(22.))
+                    .px(px(7.))
+                    .rounded(px(5.))
+                    .text_size(px(11.))
+                    .text_color(theme.text_3())
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+                    .child("Copy")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.copy_text_to_clipboard(copy_path.clone(), "Path copied", cx)
+                    })),
+            )
             .into_any_element()
+    }
+
+    fn primary_button(
+        &self,
+        theme: &Theme,
+        label: &str,
+        on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        div()
+            .id(SharedString::from(format!("data-primary-{}", label.replace(' ', "-"))))
+            .h(px(28.))
+            .px(px(11.))
+            .rounded(px(6.))
+            .bg(theme.accent())
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(12.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(rgba(0xFFFFFFFF))
+            .cursor_pointer()
+            .hover(|s| s.opacity(0.92))
+            .child(label.to_string())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                on_click(this, window, cx);
+            }))
     }
 
     pub(super) fn render_settings_content(
@@ -506,7 +633,7 @@ impl InkwellShell {
                     .into_any_element()
             }
             SettingsTab::Keymap => {
-                let rows: [(&str, &str, &str); 21] = [
+                let rows: [(&str, &str, &str); 22] = [
                     ("⌘N", "Ctrl N", "New note"),
                     ("⌘⇧N", "Ctrl Shift N", "New notebook"),
                     ("⌘K", "Ctrl K", "Command palette"),
@@ -515,6 +642,7 @@ impl InkwellShell {
                     ("⌘/", "Ctrl /", "Toggle sidebar"),
                     ("⌘⇧D", "Ctrl Shift D", "Distraction-free"),
                     ("⌘1 / ⌘2 / ⌘3", "Ctrl 1 / 2 / 3", "All notes / Templates / Trash"),
+                    ("⌃⌘F", "—", "Enter / exit full screen"),
                     ("⌘⇧F", "Ctrl Shift F", "Focus search"),
                     ("⌘E", "Ctrl E", "Preview"),
                     ("⌘P", "Ctrl P", "Split preview"),
@@ -533,9 +661,9 @@ impl InkwellShell {
                     .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text()).child("Keyboard shortcuts"))
                     .child(div().text_size(px(12.)).text_color(theme.text_3()).child("Reference for the shortcuts available in Inkwell."));
                 for (title, indices) in [
-                    ("Workspace", vec![0,1,2,3,4,5,6,7,8,11,18]),
-                    ("Notes", vec![12,13,14,15,16,17]),
-                    ("Editor", vec![9,10,19,20]),
+                    ("Workspace", vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 19]),
+                    ("Notes", vec![13, 14, 15, 16, 17, 18]),
+                    ("Editor", vec![9, 10, 20, 21]),
                 ] {
                     let mut group = div().flex().flex_col().rounded(px(9.)).overflow_hidden()
                         .bg(theme.elevated()).border_1().border_color(theme.border_subtle());
@@ -558,98 +686,181 @@ impl InkwellShell {
             SettingsTab::Data => {
                 let data_path = crate::persist::data_path().display().to_string();
                 let backup_path = crate::persist::backup_path().display().to_string();
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text()).child("Data & Backup"))
-                    .child(div().text_size(px(12.)).text_color(theme.text_3())
-                        .child("Manage local files, export a backup, or import notes."))
-                    .child(div().pt(px(8.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text()).child("Backup and restore"))
-                    .child(self.setting_row(
-                        theme,
-                        "Export backup",
-                        self.setting_button(
+                let snapshot_dir = crate::persist::backup_directory().display().to_string();
+                let export_button = self.setting_button(
+                    theme,
+                    "Export Backup…",
+                    |this, _window, cx| {
+                        match this.export_backup(cx) {
+                            Ok(Some(path)) => this.push_toast(
+                                format!("Backup exported: {path}"),
+                                ToastKind::Success,
+                                cx,
+                            ),
+                            Ok(None) => {}
+                            Err(err) => this.push_toast(
+                                format!("Export failed: {err}"),
+                                ToastKind::Error,
+                                cx,
+                            ),
+                        }
+                    },
+                    cx,
+                )
+                .into_any_element();
+                let import_button = self.setting_button(
+                    theme,
+                    "Import Backup…",
+                    |this, window, cx| this.import_backup_dialog(window, cx),
+                    cx,
+                )
+                .into_any_element();
+                let backup_card = self.data_section(
+                    theme,
+                    "Backup",
+                    vec![
+                        self.data_row(
                             theme,
-                            "Export Backup…",
-                            |this, _window, cx| {
-                                match this.export_backup(cx) {
-                                    Ok(Some(path)) => this.push_toast(
-                                        format!("Backup exported: {path}"),
-                                        ToastKind::Success,
-                                        cx,
-                                    ),
-                                    Ok(None) => {}
-                                    Err(err) => this.push_toast(
-                                        format!("Export failed: {err}"),
-                                        ToastKind::Error,
-                                        cx,
-                                    ),
-                                }
-                            },
-                            cx,
-                        )
-                        .into_any_element(),
-                    ))
-                    .child(self.setting_row(
-                        theme,
-                        "Import backup",
-                        self.setting_button(
+                            "Automatic backups",
+                            self.setting_button(
+                                theme,
+                                if self.data.settings.automaticBackups {
+                                    "On"
+                                } else {
+                                    "Off"
+                                },
+                                |this, _, cx| {
+                                    this.data.settings.automaticBackups =
+                                        !this.data.settings.automaticBackups;
+                                    this.persist();
+                                    this.check_automatic_backup(cx);
+                                    cx.notify();
+                                },
+                                cx,
+                            )
+                            .into_any_element(),
+                        ),
+                        self.data_row(
                             theme,
-                            "Import Backup…",
-                            |this, window, cx| this.import_backup_dialog(window, cx),
-                            cx,
-                        )
-                        .into_any_element(),
-                    ))
-                    .child(div().pt(px(8.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text()).child("Import notes"))
-                    .child(self.setting_row(
-                        theme,
-                        "Import Markdown",
-                        self.setting_button(
+                            "Backup interval",
+                            self.setting_button(
+                                theme,
+                                &format!("{} min", self.data.settings.backupIntervalMinutes),
+                                |this, _, cx| {
+                                    this.data.settings.backupIntervalMinutes =
+                                        match this.data.settings.backupIntervalMinutes {
+                                            10 => 30,
+                                            30 => 60,
+                                            _ => 10,
+                                        };
+                                    this.persist();
+                                    this.check_automatic_backup(cx);
+                                    cx.notify();
+                                },
+                                cx,
+                            )
+                            .into_any_element(),
+                        ),
+                        self.data_row(
                             theme,
-                            "Import Markdown files…",
-                            |this, window, cx| this.import_markdown_files(window, cx),
-                            cx,
-                        )
-                        .into_any_element(),
-                    ))
-                    .child(self.setting_row(
-                        theme,
-                        "Import Folder",
-                        self.setting_button(
-                            theme,
-                            "Import Folder…",
-                            |this, window, cx| this.import_markdown_folder(window, cx),
-                            cx,
-                        )
-                        .into_any_element(),
-                    ))
-                    .child(div().pt(px(8.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text()).child("Local storage"))
-                    .child(self.setting_row(
-                        theme,
-                        "Data file",
+                            "Snapshot status",
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(8.))
+                                .child({
+                                    let (text, color) = if let Some(error) = &self.backup_error {
+                                        (
+                                            format!("Backup failed · {error}"),
+                                            theme.danger_text(),
+                                        )
+                                    } else if let Some(time) = self.last_backup {
+                                        (
+                                            format!("Last snapshot · {}", Self::format_local_time(time)),
+                                            theme.text_2(),
+                                        )
+                                    } else {
+                                        ("No snapshots yet".to_string(), theme.text_3())
+                                    };
+                                    div()
+                                        .max_w(px(380.))
+                                        .text_size(px(11.5))
+                                        .text_color(color)
+                                        .child(text)
+                                },
+                                ),
+                                self.primary_button(
+                                    theme,
+                                    "Back up now",
+                                    |this, _, cx| this.make_snapshot(cx),
+                                    cx,
+                                ),
+                        ),
                         div()
+                            .px(px(14.))
+                            .py(px(10.))
                             .text_size(px(11.))
-                            .font_family("Menlo")
                             .text_color(theme.text_3())
-                            .text_ellipsis()
-                            .child(data_path),
-                    ))
-                    .child(self.backup_controls(theme, cx))
-                    .child(self.setting_row(theme, "Snapshot folder",
-                        div().text_size(px(11.)).font_family("Menlo").text_color(theme.text_3())
-                            .text_ellipsis().child(crate::persist::backup_directory().display().to_string())))
-                    .child(self.setting_row(theme, "First-save backup",
-                        div().text_size(px(11.)).font_family("Menlo").text_color(theme.text_3())
-                            .text_ellipsis().child(backup_path)))
-                    .child(div().pt(px(8.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text()).child("Workspace reset"))
-                    .child(self.setting_row(
+                            .child("Snapshots run while Inkwell is open. Keeps 24 recent snapshots and 7 daily copies."),
+                        ),
+                        self.data_row(theme, "Export backup", export_button),
+                        self.data_row(theme, "Import backup", import_button),
+                    ],
+                );
+                let storage_card = self.data_section(
+                    theme,
+                    "Storage",
+                    vec![
+                        self.data_row(
+                            theme,
+                            "Data file",
+                            self.path_control(theme, data_path, cx),
+                        ),
+                        self.data_row(
+                            theme,
+                            "Snapshot folder",
+                            self.path_control(theme, snapshot_dir, cx),
+                        ),
+                        self.data_row(
+                            theme,
+                            "First-save backup",
+                            self.path_control(theme, backup_path, cx),
+                        ),
+                    ],
+                );
+                let import_card = self.data_section(
+                    theme,
+                    "Import notes",
+                    vec![
+                        self.data_row(
+                            theme,
+                            "Import Markdown",
+                            self.setting_button(
+                                theme,
+                                "Import Markdown files…",
+                                |this, window, cx| this.import_markdown_files(window, cx),
+                                cx,
+                            )
+                            .into_any_element(),
+                        ),
+                        self.data_row(
+                            theme,
+                            "Import Folder",
+                            self.setting_button(
+                                theme,
+                                "Import Folder…",
+                                |this, window, cx| this.import_markdown_folder(window, cx),
+                                cx,
+                            )
+                            .into_any_element(),
+                        ),
+                    ],
+                );
+                let reset_card = self.data_section(
+                    theme,
+                    "Workspace",
+                    vec![self.data_row(
                         theme,
                         "Reset workspace",
                         self.setting_button(
@@ -661,15 +872,48 @@ impl InkwellShell {
                             cx,
                         )
                         .into_any_element(),
-                    ))
+                    )],
+                );
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.))
+                    .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text()).child("Data & Backup"))
+                    .child(div().text_size(px(12.)).text_color(theme.text_3())
+                        .child("Manage local files, export a backup, or import notes."))
+                    .child(backup_card)
+                    .child(storage_card)
+                    .child(import_card)
+                    .child(reset_card)
                     .into_any_element()
             }
+            SettingsTab::Plugins => div().flex().flex_col().gap(px(14.))
+                .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text()).child("Plugins"))
+                .child(div().flex().flex_col().gap(px(8.)).p(px(16.))
+                    .rounded(px(9.)).bg(theme.elevated()).border_1().border_color(theme.border_subtle())
+                    .child(div().flex().items_center().gap(px(8.))
+                        .child(icon_color(LucideIcon::Puzzle, 18., theme.accent_text()))
+                        .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.text()).child("No plugin manager in this build")))
+                    .child(div().text_size(px(12.)).text_color(theme.text_2())
+                        .child("Inkwell currently opens notes, notebooks, and templates without a plugin runtime."))
+                    .child(div().text_size(px(12.)).text_color(theme.text_3())
+                        .child("Plugin installation, the marketplace, and plugin APIs are not available yet. Nothing is downloaded or executed.")),
+                )
+                .child(div().text_size(px(12.)).text_color(theme.text_3())
+                    .child("Plugins can be added in a future release.")),
+            )
             SettingsTab::About => div().flex().flex_col().gap(px(14.))
                 .child(div().flex().items_center().gap(px(16.)).p(px(20.))
                     .rounded(px(12.)).bg(theme.elevated()).border_1().border_color(theme.border_subtle())
-                    .child(div().size(px(56.)).rounded(px(14.)).bg(theme.accent_soft())
-                        .flex().items_center().justify_center()
-                        .child(icon_color(LucideIcon::FilePenLine, 28., theme.accent_text())))
+                    .child(div().size(px(56.)).rounded(px(14.)).overflow_hidden().bg(theme.accent_soft())
+                        .child(gpui::img(std::sync::Arc::new(gpui::Image::from_bytes(
+                            gpui::ImageFormat::Png,
+                            include_bytes!("../../resources/inkwell.png").to_vec(),
+                        )))
+                            .w(px(56.)).h(px(56.)).object_fit(gpui::ObjectFit::Contain)))
                     .child(div().flex().flex_col().gap(px(4.))
                         .child(div().text_size(px(24.)).font_weight(FontWeight::BOLD)
                             .text_color(theme.text()).child("Inkwell"))
@@ -706,6 +950,7 @@ impl InkwellShell {
             SettingsTab::Editing,
             SettingsTab::Keymap,
             SettingsTab::Data,
+            SettingsTab::Plugins,
             SettingsTab::About,
         ];
         let mut tab_buttons: Vec<AnyElement> = Vec::new();
@@ -717,6 +962,7 @@ impl InkwellShell {
                 SettingsTab::Editing => LucideIcon::SquarePen,
                 SettingsTab::Keymap => LucideIcon::Command,
                 SettingsTab::Data => LucideIcon::Database,
+                SettingsTab::Plugins => LucideIcon::Puzzle,
                 SettingsTab::About => LucideIcon::Info,
             };
             tab_buttons.push(div().id(SharedString::from(format!("settings-tab-{}", tab.label())))
@@ -795,6 +1041,7 @@ impl InkwellShell {
             SettingsTab::Editing,
             SettingsTab::Keymap,
             SettingsTab::Data,
+            SettingsTab::Plugins,
             SettingsTab::About,
         ];
         let index = tabs
