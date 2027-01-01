@@ -8,6 +8,32 @@ impl InkwellShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_menu_at(entries, position, window, cx);
+    }
+
+    /// Opens a menu anchored to a row's bounds (keyboard activation). The
+    /// menu is placed just below the row, or above it when there is no room.
+    pub(super) fn open_menu_for_bounds(
+        &mut self,
+        entries: Vec<MenuEntry>,
+        bounds: &Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let anchor = point(
+            bounds.origin.x + bounds.size.width / 2.0,
+            bounds.origin.y + bounds.size.height,
+        );
+        self.open_menu_at(entries, anchor, window, cx);
+    }
+
+    fn open_menu_at(
+        &mut self,
+        entries: Vec<MenuEntry>,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.capture_overlay_focus(window, cx);
         self.link_picker_open = false;
         self.settings_open = false;

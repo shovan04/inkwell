@@ -45,8 +45,6 @@ enum ShortcutId {
     Palette,
     TemplatePicker,
     Settings,
-    SettingsNextTab,
-    SettingsPrevTab,
     ToggleSidebar,
     ToggleNoteList,
     DistractionFree,
@@ -1038,6 +1036,7 @@ struct InkwellShell {
     settings_open: bool,
     settings_tab: SettingsTab,
     settings_focus: FocusHandle,
+    copy_data_focus: FocusHandle,
     settings_scroll: ScrollHandle,
     template_selected_key: Option<String>,
     template_picker_open: bool,
@@ -1192,6 +1191,7 @@ impl InkwellShell {
 
         let menu_focus = cx.focus_handle();
         let settings_focus = cx.focus_handle();
+        let copy_data_focus = cx.focus_handle();
         let template_picker_focus = cx.focus_handle();
         let link_picker_focus = cx.focus_handle();
         let theme = theme::find(&data.settings.themeId)
@@ -1348,6 +1348,7 @@ impl InkwellShell {
             settings_open: false,
             settings_tab: SettingsTab::General,
             settings_focus,
+            copy_data_focus,
             settings_scroll: ScrollHandle::new(),
             template_selected_key: None,
             template_picker_open: false,
@@ -1867,13 +1868,6 @@ fn bind_shortcuts(cx: &mut App) {
             KeyBinding::new("cmd-ctrl-f", RunShortcut { id: ShortcutId::Fullscreen }, None),
             KeyBinding::new("cmd-ctrl-m", RunShortcut { id: ShortcutId::Minimize }, None),
             KeyBinding::new("cmd-ctrl-plus", RunShortcut { id: ShortcutId::Zoom }, None),
-            KeyBinding::new("ctrl-tab", RunShortcut { id: ShortcutId::SettingsNextTab }, None),
-            KeyBinding::new("ctrl-shift-tab", RunShortcut { id: ShortcutId::SettingsPrevTab }, None),
-        ]);
-    } else {
-        cx.bind_keys([
-            KeyBinding::new("ctrl-tab", RunShortcut { id: ShortcutId::SettingsNextTab }, None),
-            KeyBinding::new("ctrl-shift-tab", RunShortcut { id: ShortcutId::SettingsPrevTab }, None),
         ]);
     }
     bind_mod!(cx, ShortcutId::DistractionFree, "d", shift);

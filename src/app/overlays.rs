@@ -10,14 +10,72 @@ fn custom_menu_width(entries: &[MenuEntry]) -> f32 {
         } = entry
         {
             let label_chars = label.chars().count() as f32;
-            let mut w = 24.0 + 15.0 + 8.0 + label_chars * 6.8 + 8.0;
+            let mut w = 24.0 + 15.0 + 8.0 + label_chars * 7.2 + 8.0;
             if let Some(hint) = hint {
-                w = w.max(24.0 + 15.0 + 8.0 + label_chars * 6.8 + 8.0 + hint.chars().count() as f32 * 5.8 + 8.0);
+                w = w.max(24.0 + 15.0 + 8.0 + label_chars * 7.2 + 8.0 + hint.chars().count() as f32 * 6.2 + 8.0);
             }
             width = width.max(w);
         }
     }
-    width.clamp(190.0, 360.0)
+    width.clamp(190.0, 380.0)
+}
+
+struct PlacedMenu {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+}
+
+fn menu_height(entries: &[MenuEntry]) -> f32 {
+    let mut height = 12.0; // card padding (5 * 2) + border (2)
+    for entry in entries {
+        match entry {
+            MenuEntry::Item { .. } => height += 28.0,
+            MenuEntry::Separator => height += 9.0,
+            MenuEntry::Swatches { .. } => height += 60.0,
+        }
+    }
+    height
+}
+
+/// Places a context menu beside its anchor, flipping above the pointer when it
+/// would overflow the bottom, shifting horizontally, and constraining the
+/// height (with scrolling) when neither side fits.
+fn place_menu(
+    anchor_x: f32,
+    anchor_y: f32,
+    width: f32,
+    height: f32,
+    window_w: f32,
+    window_h: f32,
+) -> PlacedMenu {
+    const GAP: f32 = 4.0;
+    const MARGIN: f32 = 8.0;
+    let width = width.clamp(MARGIN * 2.0, (window_w - MARGIN * 2.0).max(MARGIN * 2.0));
+    let mut height = height.clamp(0.0, (window_h - MARGIN * 2.0).max(0.0));
+    let mut x = anchor_x;
+    let mut y = anchor_y + GAP;
+    if y + height > window_h - MARGIN {
+        let above = anchor_y - height - GAP;
+        y = if above >= MARGIN { above } else { MARGIN };
+    }
+    if y + height > window_h - MARGIN {
+        height = (window_h - MARGIN * 2.0).max(0.0);
+        y = MARGIN;
+    }
+    if x + width > window_w - MARGIN {
+        x = window_w - MARGIN - width;
+    }
+    if x < MARGIN {
+        x = MARGIN;
+    }
+    PlacedMenu {
+        x,
+        y,
+        width,
+        height,
+    }
 }
 
 impl InkwellShell {
@@ -394,16 +452,19 @@ impl InkwellShell {
                 }
             }
         }
-        let width = custom_menu_width(&menu.entries);
-        let max_x = (window.bounds().size.width.as_f32() - width - 16.).max(8.);
-        let x = menu.x.min(max_x);
-        let max_y = (window.bounds().size.height.as_f32() - 600. - 16.).max(8.);
-        let y = menu.y.min(max_y);
+        let placed = place_menu(
+            menu.x,
+            menu.y,
+            custom_menu_width(&menu.entries),
+            menu_height(&menu.entries),
+            window.bounds().size.width.as_f32(),
+            window.bounds().size.height.as_f32(),
+        );
         let card = div()
             .id("context-menu")
-            .max_h(px(600.))
+            .max_h(px(placed.height))
             .overflow_y_scroll()
-            .w(px(width))
+            .w(px(placed.width))
             .flex()
             .flex_col()
             .p(px(5.))
@@ -432,7 +493,7 @@ impl InkwellShell {
                     .occlude()
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_menu(cx))),
             )
-            .child(div().absolute().left(px(x)).top(px(y)).child(card))
+            .child(div().absolute().left(px(placed.x)).top(px(placed.y)).child(card))
             .into_any_element()
     }
 
@@ -1379,5 +1440,47 @@ impl InkwellShell {
             stack = stack.child(toast_element);
         }
         stack.into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod menu_placement_tests {
+    use super::place_menu;
+
+    #[test]
+    fn opens_below_when_there_is_room() {
+        let placed = place_menu(100.0, 100.0, 220.0, 300.0, 1000.0, 800.0);
+        assert_eq!(placed.x, 100.0);
+        assert_eq!(placed.y, 104.0);
+        assert_eq!(placed.width, 220.0);
+        assert_eq!(placed.height, 300.0);
+    }
+
+    #[test]
+    fn flips_above_when_bottom_would_overflow() {
+        let placed = place_menu(100.0, 700.0, 220.0, 300.0, 1000.0, 800.0);
+        assert_eq!(placed.y, 396.0);
+        assert!(placed.y + placed.height <= 800.0 - 8.0);
+    }
+
+    #[test]
+    fn shifts_left_near_the_right_edge() {
+        let placed = place_menu(900.0, 100.0, 220.0, 200.0, 1000.0, 800.0);
+        assert_eq!(placed.x, 772.0);
+        assert!(placed.x + placed.width <= 1000.0 - 8.0);
+    }
+
+    #[test]
+    fn clamps_height_when_neither_side_fits() {
+        let placed = place_menu(100.0, 700.0, 220.0, 790.0, 1000.0, 800.0);
+        assert_eq!(placed.height, 784.0);
+        assert_eq!(placed.y, 8.0);
+        assert!(placed.y + placed.height <= 800.0);
+    }
+
+    #[test]
+    fn keeps_inside_the_left_edge() {
+        let placed = place_menu(-50.0, 100.0, 220.0, 200.0, 1000.0, 800.0);
+        assert_eq!(placed.x, 8.0);
     }
 }

@@ -481,6 +481,8 @@ impl InkwellShell {
     ) -> AnyElement {
         self.scroll_caret_into_view(cx);
         let theme = self.current_theme();
+        let editor_leftmost =
+            !self.data.settings.sidebarVisible && !self.data.settings.noteListVisible;
         let editor_strip = !window.is_fullscreen() && !window.is_simple_fullscreen();
         let Some(note) = self.selected_note().cloned() else {
             let empty = div()
@@ -516,10 +518,6 @@ impl InkwellShell {
             .flex()
             .flex_col();
 
-        if editor_strip {
-            section = section.child(self.chrome_strip(theme.editor(), cx));
-        }
-
         if read_only {
             section = section.child(self.render_trash_banner(&note, &theme, cx));
         }
@@ -527,12 +525,14 @@ impl InkwellShell {
         // Header: title row.
         let mut title_row = div()
             .flex_none()
+            .relative()
             .h(px(46.))
             .flex()
             .items_center()
             .gap(px(8.))
-            .pl(px(32.))
+            .pl(if editor_leftmost { px(60.) } else { px(32.) })
             .pr(px(14.))
+            .child(self.header_drag(theme.editor(), cx))
             .child(
                 div()
                     .flex_1()

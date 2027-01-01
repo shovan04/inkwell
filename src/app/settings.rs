@@ -344,6 +344,8 @@ impl InkwellShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let tooltip_theme = theme.clone();
+        let copy_path = full_path.clone();
+        let key_path = full_path;
         div()
             .id("copy-data-file-path")
             .size(px(24.))
@@ -354,6 +356,7 @@ impl InkwellShell {
             .text_color(theme.text_3())
             .cursor_pointer()
             .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
+            .track_focus(&self.copy_data_focus)
             .aria_label("Copy data file path")
             .tooltip(move |_window, cx| {
                 cx.new(|_| CopyPathTooltip {
@@ -362,8 +365,14 @@ impl InkwellShell {
                 .into()
             })
             .child(icon_color(LucideIcon::Copy, 13., theme.text_3()))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "return" | "space") {
+                    this.copy_text_to_clipboard(key_path.clone(), feedback, cx);
+                    cx.stop_propagation();
+                }
+            }))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.copy_text_to_clipboard(full_path.clone(), feedback, cx)
+                this.copy_text_to_clipboard(copy_path.clone(), feedback, cx)
             }))
             .into_any_element()
     }
@@ -412,6 +421,10 @@ impl InkwellShell {
             .gap(px(8.))
             .px(px(14.))
             .py(px(12.))
+            .rounded(px(8.))
+            .bg(theme.elevated())
+            .border_1()
+            .border_color(theme.border_subtle())
             .child(
                 div()
                     .flex_1()
@@ -870,10 +883,6 @@ impl InkwellShell {
                         .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_2()).child(title)).child(group));
                 }
-                page = page.child(
-                    div().text_size(px(11.)).text_color(theme.text_3())
-                        .child("When Settings is open, Ctrl+Tab / Ctrl+Shift+Tab switches tabs."),
-                );
                 page.into_any_element()
             }
             SettingsTab::Data => {
@@ -1220,14 +1229,6 @@ impl InkwellShell {
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Ok(tab) = std::env::var("INKWELL_DEBUG_TAB") {
-            self.settings_tab = match tab.as_str() {
-                "Data" => SettingsTab::Data,
-                "Plugins" => SettingsTab::Plugins,
-                "About" => SettingsTab::About,
-                _ => self.settings_tab,
-            };
-        }
         self.link_picker_open = false;
         self.capture_overlay_focus(window, cx);
         self.settings_open = true;
@@ -1245,33 +1246,7 @@ impl InkwellShell {
 
     pub(super) fn set_settings_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
         self.settings_tab = tab;
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open("/tmp/inkwell_debug.log")
-        {
-            use std::io::Write;
-            let _ = writeln!(f, "tab {:?}", tab);
-        }
         cx.notify();
-    }
-
-    pub(super) fn cycle_settings_tab(&mut self, delta: i32, cx: &mut Context<Self>) {
-        let tabs = [
-            SettingsTab::General,
-            SettingsTab::Appearance,
-            SettingsTab::Editing,
-            SettingsTab::Keymap,
-            SettingsTab::Data,
-            SettingsTab::Plugins,
-            SettingsTab::About,
-        ];
-        let index = tabs
-            .iter()
-            .position(|tab| *tab == self.settings_tab)
-            .unwrap_or(0) as i32;
-        let next = (index + delta).rem_euclid(tabs.len() as i32) as usize;
-        self.set_settings_tab(tabs[next], cx);
     }
 
     pub(super) fn apply_theme(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -1432,8 +1407,24 @@ mod data_path_tests {
     #[test]
     fn long_relative_path_is_shortened_without_leading_slash() {
         assert_eq!(
-            shorten_data_path("Library/Application Support/Inkwell/data.json"),
+            shorten_data_path("Library/Application/Support/Inkwell/data.json"),
             "Library/Application/...../Inkwell/data.json"
+        );
+    }
+
+    #[test]
+    fn four_components_are_unchanged() {
+        assert_eq!(
+            shorten_data_path("/Users/alex/Library/data.json"),
+            "/Users/alex/Library/data.json"
+        );
+    }
+
+    #[test]
+    fn spaces_are_preserved_in_shortened_paths() {
+        assert_eq!(
+            shorten_data_path("/Users/alex/Library/Application Support/data.json"),
+            "/Users/alex/...../Application Support/data.json"
         );
     }
 }

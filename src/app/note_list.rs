@@ -386,16 +386,6 @@ impl InkwellShell {
                     .children(rows),
             )
             .child(
-                if !window.is_fullscreen() && !window.is_simple_fullscreen() {
-                    self.chrome_strip(theme.list(), cx)
-                        .absolute()
-                        .left(px(0.))
-                        .top(px(0.))
-                } else {
-                    div()
-                },
-            )
-            .child(
                 self.list_footer(
                     &theme,
                     "Select to preview",
@@ -412,6 +402,7 @@ impl InkwellShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.current_theme();
+        let detail_leftmost = !self.data.settings.sidebarVisible && !self.data.settings.noteListVisible;
         let template_strip = !window.is_fullscreen() && !window.is_simple_fullscreen();
         let entry = self.template_selected_key.as_ref().and_then(|key|
             self.template_entries().into_iter().find(|entry| &entry.key == key));
@@ -444,8 +435,14 @@ impl InkwellShell {
                 .child(label)
         };
         let detail = div().relative().flex_1().min_w(px(0.)).min_h(px(0.)).h_full().flex().flex_col().bg(theme.editor())
-            .child(if template_strip { self.chrome_strip(theme.editor(), cx) } else { div() })
-            .child(div().flex_none().px(px(20.)).py(px(12.)).flex().flex_col().gap(px(10.))
+            .child(div().flex_none().relative()
+                .pl(if detail_leftmost { px(48.) } else { px(20.) })
+                .pr(px(20.))
+                .py(px(12.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(self.header_drag(theme.editor(), cx))
                 .border_b_1().border_color(theme.border_subtle())
                 .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD)
                     .text_color(theme.text()).child(entry.name.clone()))
