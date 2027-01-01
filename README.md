@@ -161,20 +161,42 @@ docs/screenshots/          README screenshots (from git history)
 
 ## Packaging & distribution
 
-> The steps below describe the Electron app on branch `main`. The native branch is built with
-> Cargo (`cargo build --release`); native distribution packaging is not configured here.
+The canonical application identifier is `INKWELL_APP_ID` in `CMakeLists.txt`.
+It supplies the macOS bundle identifier, Debian package name and Linux desktop
+file name, and Windows installer registry key. Future platform packages should
+use this same value wherever the platform supports an application identifier.
 
-`electron-builder.yml` produces a macOS DMG + zip (arm64/x64) and a Linux zip, with the Inkwell
-icon and a drag-to-Applications DMG layout. `npm run dist` builds and packages; `npm run package`
-makes an unpackaged directory for quick inspection.
+Install Rust and CMake, then run `make package` on the destination platform.
+The output is written to `build/`:
 
-- Code signing and notarization are not configured with credentials. For public distribution,
-  configure your Apple Developer identity/`notarize` settings (or distribute unsigned with the
-  usual Gatekeeper warning).
-- The packaged app is ASAR-wrapped and includes only `out/**`, `package.json` and the docs/icon
-  referenced by the build; renderer dependencies are bundled.
-- Unpackaged/dev runs may show an Electron warning about `unsafe-eval` (Mermaid/eval-style
-  rendering needs it there); packaged builds use the app CSP and do not.
+- macOS: a DMG containing Inkwell.app.
+- Windows: an EXE installer (requires NSIS on the build machine).
+- Linux: a Debian package (requires `dpkg-deb` and `dpkg-shlibdeps`).
+
+For platform and architecture selection, use `make build-mac ARCH=arm`,
+`make build-win ARCH=x86`, or `make build-linux ARCH="x86 arm"`. Here `x86`
+means 64-bit x86 and `arm` means 64-bit ARM. Omit `ARCH` for the host
+architecture. Install any needed Rust targets with `rustup target add <triple>`;
+other compiler, linker, system library, and packaging dependencies must also be
+available for that architecture. Artifacts are placed under
+`build/<platform>/<architecture>/`.
+
+`make build-all ARCH="x86 arm"` builds the selected architectures for the
+current host and reports the other platforms as unbuilt, returning a failure
+status. Run it on macOS, Windows and Linux hosts (or platform-specific CI
+runners) for the full matrix. Cross-platform builds are not configured.
+
+`make build` compiles without packaging. On systems without Make, run
+`cmake -S . -B build`, `cmake --build build --config Release`, then
+`cmake --build build --config Release --target package`.
+
+The native app currently targets macOS. The Windows and Linux installer
+configuration is a starting point and requires a working native GPUI build and
+its system dependencies; these platforms have not been verified. Building on
+macOS does not produce Windows or Linux installers. Optional Rust targets can be
+set with `-DINKWELL_CARGO_TARGET=<target-triple>` in `CMAKE_ARGS`, but CMake
+does not install cross-compilers or change the installer platform. Signing and
+macOS notarization are not configured.
 
 ## Troubleshooting
 

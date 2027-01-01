@@ -13,3 +13,5 @@ coverage
 /target
 data.json
 data.backup.json
+
+/build/
