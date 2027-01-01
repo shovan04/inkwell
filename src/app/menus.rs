@@ -210,7 +210,6 @@ impl InkwellShell {
                 self.open_dialog(DialogState::DeleteNotebook { id }, window, cx);
             }
             MenuAction::RenameTag(id) => {
-                eprintln!("INK_TAG rename-action id={id}");
                 self.open_dialog(DialogState::RenameTag { id }, window, cx)
             }
             MenuAction::DeleteTag(id) => self.open_dialog(DialogState::DeleteTag { id }, window, cx),
@@ -568,7 +567,6 @@ impl InkwellShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        eprintln!("INK_TAG menu-open id={tag_id}");
         let Some(tag) = self.data.tags.iter().find(|t| &t.id == tag_id).cloned() else {
             return;
         };

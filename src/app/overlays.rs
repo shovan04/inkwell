@@ -1,23 +1,50 @@
 use super::*;
 
-fn custom_menu_width(entries: &[MenuEntry]) -> f32 {
-    let mut width = 190.0f32;
+const MENU_LABEL_SIZE: f32 = 12.5;
+const MENU_HINT_SIZE: f32 = 11.;
+const MENU_LINE_HEIGHT: f32 = 17.;
+
+fn menu_text_width(window: &Window, text: &str, font_size: f32) -> Pixels {
+    let style = window.text_style();
+    text.split('\n')
+        .map(|line| {
+            window.text_system()
+                .shape_line(line.to_owned().into(), px(font_size), &[style.to_run(line.len())], None)
+                .width()
+        })
+        .max()
+        .unwrap_or_default()
+}
+
+// Horizontal card padding and border, row padding, and the fixed icon column.
+fn menu_label_insets(window: &Window, hint: Option<&str>, checked: bool) -> Pixels {
+    px(12. + 12. + 15. + 8.)
+        + hint.map_or(px(0.), |hint| px(8.) + menu_text_width(window, hint, MENU_HINT_SIZE))
+        + if checked { px(22.) } else { px(0.) }
+}
+
+fn custom_menu_width(window: &Window, entries: &[MenuEntry]) -> f32 {
+    let mut width = px(190.);
     for entry in entries {
-        if let MenuEntry::Item {
-            label,
-            hint,
-            ..
-        } = entry
-        {
-            let label_chars = label.chars().count() as f32;
-            let mut w = 24.0 + 15.0 + 8.0 + label_chars * 7.2 + 8.0;
-            if let Some(hint) = hint {
-                w = w.max(24.0 + 15.0 + 8.0 + label_chars * 7.2 + 8.0 + hint.chars().count() as f32 * 6.2 + 8.0);
-            }
-            width = width.max(w);
+        if let MenuEntry::Item { label, hint, checked, .. } = entry {
+            width = width.max(
+                menu_label_insets(window, hint.as_deref(), *checked)
+                    + menu_text_width(window, label, MENU_LABEL_SIZE)
+                    + px(2.),
+            );
         }
     }
-    width.clamp(190.0, 380.0)
+    width.min(px(380.)).as_f32()
+}
+
+fn menu_item_height(window: &Window, label: &str, label_width: Pixels) -> Pixels {
+    let run = window.text_style().to_run(label.len());
+    let line_height = px(MENU_LINE_HEIGHT);
+    let text_height = window.text_system()
+        .shape_text(label.to_owned().into(), px(MENU_LABEL_SIZE), &[run], Some(label_width), None)
+        .map(|lines| lines.iter().map(|line| line.size(line_height).height).sum::<Pixels>())
+        .unwrap_or(line_height);
+    px(28.).max(text_height + px(8.))
 }
 
 struct PlacedMenu {
@@ -25,18 +52,6 @@ struct PlacedMenu {
     y: f32,
     width: f32,
     height: f32,
-}
-
-fn menu_height(entries: &[MenuEntry]) -> f32 {
-    let mut height = 12.0; // card padding (5 * 2) + border (2)
-    for entry in entries {
-        match entry {
-            MenuEntry::Item { .. } => height += 28.0,
-            MenuEntry::Separator => height += 9.0,
-            MenuEntry::Swatches { .. } => height += 60.0,
-        }
-    }
-    height
 }
 
 /// Places a context menu beside its anchor, flipping above the pointer when it
@@ -286,13 +301,19 @@ impl InkwellShell {
             return div().into_any_element();
         };
         let theme = self.current_theme();
+        let viewport = window.viewport_size();
+        let width = custom_menu_width(window, &menu.entries)
+            .min((viewport.width.as_f32() - 16.).max(16.));
+        let mut height = 12.; // Card padding and border.
         let mut items: Vec<AnyElement> = Vec::new();
         for (index, entry) in menu.entries.iter().enumerate() {
             match entry {
                 MenuEntry::Separator => {
+                    height += 9.;
                     items.push(
                         div()
                             .h(px(1.))
+                            .flex_shrink_0()
                             .mx(px(6.))
                             .my(px(4.))
                             .bg(theme.border_subtle())
@@ -300,10 +321,14 @@ impl InkwellShell {
                     );
                 }
                 MenuEntry::Swatches { tag_id, active } => {
+                    let columns = (((width - 12. - 18.) + 7.) / 29.).floor().max(1.) as usize;
+                    let rows = TAG_COLORS.len().div_ceil(columns) as f32;
+                    height += 12. + rows * 22. + (rows - 1.) * 7.;
                     let tag_id = tag_id.clone();
                     let active = active.clone();
                     let mut row = div()
                         .id("menu-swatches")
+                        .flex_shrink_0()
                         .flex()
                         .flex_wrap()
                         .gap(px(7.))
@@ -338,7 +363,6 @@ impl InkwellShell {
                                     div().into_any_element()
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    eprintln!("INK_TAG swatch-click {color}");
                                     this.set_tag_color(&tid, &color, cx);
                                     this.close_menu(cx);
                                 })),
@@ -365,11 +389,15 @@ impl InkwellShell {
                     let icon = *icon;
                     let dot = *dot_color;
                     let active = self.menu_active == Some(index);
+                    let label_width = (px(width) - menu_label_insets(window, hint.as_deref(), checked)).max(px(1.));
+                    let row_height = menu_item_height(window, &label, label_width);
+                    height += row_height.as_f32();
                     items.push(
                         div()
                             .id(SharedString::from(format!("menu-item-{index}")))
                             .w_full()
-                            .h(px(28.))
+                            .h(row_height)
+                            .flex_shrink_0()
                             .px(px(6.))
                             .rounded(px(6.))
                             .flex()
@@ -403,50 +431,42 @@ impl InkwellShell {
                                     this.run_menu_action(action, window, cx);
                                 }
                             }))
-                            .child(match icon {
-                                Some(icon) => lucide(icon)
-                                    .size(px(15.))
-                                    .text_color(if danger {
-                                        theme.danger_text()
-                                    } else {
-                                        theme.text_2()
-                                    })
-                                    .into_any_element(),
-                                None => div().into_any_element(),
-                            })
-                            .child(match dot {
-                                Some(color) => div()
-                                    .w(px(8.))
-                                    .h(px(8.))
-                                    .rounded_full()
-                                    .bg(color)
-                                    .into_any_element(),
-                                None => div().into_any_element(),
-                            })
+                            .child(
+                                div().w(px(15.)).flex_shrink_0().flex().justify_center()
+                                    .when_some(icon, |el, icon| el.child(
+                                        lucide(icon).size(px(15.)).text_color(if danger {
+                                            theme.danger_text()
+                                        } else {
+                                            theme.text_2()
+                                        }),
+                                    ))
+                                    .when_some(dot, |el, color| el.child(
+                                        div().size(px(8.)).rounded_full().bg(color),
+                                    )),
+                            )
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w(px(0.))
-                                    .text_size(px(12.5))
-                                    .text_ellipsis()
+                                    .text_size(px(MENU_LABEL_SIZE))
+                                    .line_height(px(MENU_LINE_HEIGHT))
+                                    .whitespace_normal()
                                     .child(label),
                             )
-                            .child(match hint {
-                                Some(hint) => div()
-                                    .text_size(px(11.))
+                            .when_some(hint, |el, hint| el.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .whitespace_nowrap()
+                                    .text_size(px(MENU_HINT_SIZE))
                                     .text_color(theme.text_3())
-                                    .child(hint)
-                                    .into_any_element(),
-                                None => div().into_any_element(),
-                            })
-                            .child(if checked {
+                                    .child(hint),
+                            ))
+                            .when(checked, |el| el.child(
                                 lucide(LucideIcon::Check)
                                     .size(px(14.))
-                                    .text_color(theme.text_2())
-                                    .into_any_element()
-                            } else {
-                                div().into_any_element()
-                            })
+                                    .flex_shrink_0()
+                                    .text_color(theme.text_2()),
+                            ))
                             .into_any_element(),
                     );
                 }
@@ -455,10 +475,10 @@ impl InkwellShell {
         let placed = place_menu(
             menu.x,
             menu.y,
-            custom_menu_width(&menu.entries),
-            menu_height(&menu.entries),
-            window.bounds().size.width.as_f32(),
-            window.bounds().size.height.as_f32(),
+            width,
+            height,
+            viewport.width.as_f32(),
+            viewport.height.as_f32(),
         );
         let card = div()
             .id("context-menu")

@@ -80,18 +80,6 @@ impl InkwellShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let old = self.selected_note_id.clone();
-        if let (Some(old_id), Some(new_id)) = (old.clone(), id.clone())
-            && old_id != new_id
-            && self.data.notes.iter().any(|n| n.id == old_id)
-            && self.data.notes.iter().any(|n| n.id == new_id)
-        {
-            self.history_past.push(old_id);
-            if self.history_past.len() > 50 {
-                self.history_past.remove(0);
-            }
-            self.history_future.clear();
-        }
         self.selected_ids = id.iter().cloned().collect();
         self.load_note(id, window, cx);
     }
@@ -115,37 +103,6 @@ impl InkwellShell {
         } else {
             self.load_note(Some(keep), window, cx);
         }
-    }
-
-    pub(super) fn navigate_history(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let id = if forward {
-            self.history_future.pop()
-        } else {
-            self.history_past.pop()
-        };
-        let Some(id) = id else {
-            return;
-        };
-        if let Some(current) = self.selected_note_id.clone() {
-            if forward {
-                self.history_past.push(current);
-            } else {
-                self.history_future.push(current);
-            }
-        }
-        let Some(note) = self.data.notes.iter().find(|n| n.id == id).cloned() else {
-            return;
-        };
-        self.view = if note.isTemplate {
-            View::Templates
-        } else if note.deletedAt.is_some() {
-            View::Trash
-        } else {
-            View::Notebook(note.bookId.clone())
-        };
-        self.search.clear();
-        self.search_global = matches!(self.view, View::All);
-        self.load_note(Some(id), window, cx);
     }
 
     /// Load a note into the editor without changing the multi-selection.

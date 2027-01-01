@@ -554,59 +554,26 @@ impl InkwellShell {
                     .flex()
                     .items_center()
                     .gap(px(2.))
-                    .child(
-                        div()
-                            .id("sidebar-commands")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .h(px(28.))
-                            .px(px(6.))
-                            .rounded(px(6.))
-                            .text_color(theme.text_3())
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
-                            .child(icon_color(LucideIcon::Command, 14., theme.text_3()))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_palette_with_query("", window, cx);
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("sidebar-settings")
-                            .h(px(28.))
-                            .px(px(6.))
-                            .rounded(px(6.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_color(theme.text_3())
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
-                            .child(icon_color(LucideIcon::Settings, 15., theme.text_3()))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_settings(window, cx);
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("sidebar-hide")
-                            .h(px(28.))
-                            .px(px(6.))
-                            .rounded(px(6.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_color(theme.text_3())
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
-                            .child(icon_color(LucideIcon::PanelLeftClose, 15., theme.text_3()))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.data.settings.sidebarVisible = false;
-                                this.persist();
-                                cx.notify();
-                            })),
-                    ),
+                    .child(self.sidebar_footer_button(
+                        0, "sidebar-commands", "Command Palette", LucideIcon::Command, 14.,
+                        &theme, window, cx,
+                        |this, window, cx| this.open_palette_with_query("", window, cx),
+                    ))
+                    .child(self.sidebar_footer_button(
+                        1, "sidebar-settings", "Settings", LucideIcon::Settings, 15.,
+                        &theme, window, cx,
+                        |this, window, cx| this.open_settings(window, cx),
+                    ))
+                    .child(self.sidebar_footer_button(
+                        2, "sidebar-hide", "Hide Sidebar", LucideIcon::PanelLeftClose, 15.,
+                        &theme, window, cx,
+                        |this, window, cx| {
+                            window.focus(&this.root_focus, cx);
+                            this.data.settings.sidebarVisible = false;
+                            this.persist();
+                            cx.notify();
+                        },
+                    )),
             );
         let sidebar = div()
             .flex()
@@ -630,7 +597,7 @@ impl InkwellShell {
                     .py(px(7.))
                     .flex()
                     .items_center()
-                    .text_size(px(14.))
+                    .text_size(px(18.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text())
                     .child("Inkwell"),
@@ -638,6 +605,68 @@ impl InkwellShell {
             .child(nav)
             .child(footer);
         sidebar
+    }
+
+    fn sidebar_footer_button(
+        &self,
+        index: usize,
+        id: &'static str,
+        label: &'static str,
+        icon: LucideIcon,
+        icon_size: f32,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+        activate: fn(&mut Self, &mut Window, &mut Context<Self>),
+    ) -> gpui::Stateful<Div> {
+        let focus = &self.sidebar_footer_focus[index];
+        let show_focus_label = window.last_input_was_keyboard() && focus.is_focused(window);
+        let hover = theme.hover();
+        // The three footer buttons are right-aligned in the fixed-width sidebar.
+        // Position the keyboard-focus tooltip above-left of its button so it
+        // stays inside the sidebar instead of floating at the window corner.
+        let widths = [26.0f32, 27.0, 27.0];
+        let group_width: f32 = widths.iter().sum::<f32>() + 2. * 2.;
+        let mut button_x = 232. - 6. - group_width;
+        for width in &widths[..index] {
+            button_x += width + 2.;
+        }
+        let footer_top = window.viewport_size().height - px(32.);
+        div()
+            .id(id)
+            .aria_label(label)
+            .track_focus(focus)
+            .relative()
+            .h(px(28.))
+            .px(px(6.))
+            .rounded(px(6.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .focus_visible(move |s| s.bg(hover))
+            .child(icon_color(icon, icon_size, theme.text_3()))
+            .when(!show_focus_label, |el| el.tooltip(icon_tooltip(theme, label)))
+            .when(show_focus_label, |el| {
+                el.child(deferred(
+                    anchored()
+                        .anchor(gpui::Anchor::BottomRight)
+                        .position(point(
+                            px(button_x - 4.),
+                            footer_top - px(4.),
+                        ))
+                        .snap_to_window()
+                        .child(IconTooltip::label(theme, label)),
+                ))
+            })
+            .on_click(cx.listener(move |this, _, window, cx| activate(this, window, cx)))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    cx.stop_propagation();
+                    activate(this, window, cx);
+                }
+            }))
     }
 
     pub(super) fn visible_notebook_tree<'a>(
@@ -698,19 +727,6 @@ impl InkwellShell {
         div()
             .id(id)
             .relative()
-            .when(std::env::var_os("INKWELL_DEBUG_BOUNDS").is_some(), |el| {
-                let label = format!("tag:{}", tag.id);
-                el.child(
-                    gpui::canvas(
-                        move |bounds, _window, _cx| eprintln!("INK_BOUNDS {label} {bounds:?}"),
-                        |_bounds, _state, _window, _cx| {},
-                    )
-                    .absolute()
-                    .top(px(0.))
-                    .left(px(0.))
-                    .size_full(),
-                )
-            })
             .flex()
             .items_center()
             .gap_2()

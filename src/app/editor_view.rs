@@ -225,11 +225,24 @@ impl InkwellShell {
         icon: LucideIcon,
         mode: EditorMode,
         theme: &Theme,
+        window: &Window,
+        focus: &FocusHandle,
+        bottom_left: (f32, f32),
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
         let active = self.editor_mode == mode;
+        let label = match mode {
+            EditorMode::Edit => "Editor",
+            EditorMode::Split => "Split View",
+            EditorMode::Preview => "Preview",
+        };
+        let show_focus_label = window.last_input_was_keyboard() && focus.is_focused(window);
         div()
             .id(("seg-btn", index))
+            .aria_label(label)
+            .track_focus(focus)
+            .tab_stop(true)
+            .tooltip(icon_tooltip(theme, label))
             .w(px(28.))
             .h(px(24.))
             .rounded(px(5.))
@@ -244,6 +257,9 @@ impl InkwellShell {
             .cursor_pointer()
             .hover(|s| s.bg(theme.hover()))
             .child(icon_color(icon, 14., if active { theme.text() } else { theme.text_3() }))
+            .when(show_focus_label, |el| {
+                el.child(focus_icon_tooltip(theme, label, bottom_left))
+            })
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.set_editor_mode(mode, window, cx);
             }))
@@ -252,6 +268,7 @@ impl InkwellShell {
     pub(super) fn toolbar_button(
         &self,
         id: (&'static str, usize),
+        label: &'static str,
         icon: LucideIcon,
         icon_size: f32,
         theme: &Theme,
@@ -260,6 +277,8 @@ impl InkwellShell {
     ) -> gpui::Stateful<Div> {
         div()
             .id(id)
+            .aria_label(label)
+            .tooltip(icon_tooltip(theme, label))
             .w(px(27.))
             .h(px(26.))
             .rounded(px(5.))
@@ -296,6 +315,7 @@ impl InkwellShell {
             .child(
                 self.toolbar_button(
                     ("tb-undo", 0),
+                    "Undo",
                     LucideIcon::Undo2,
                     15.,
                     theme,
@@ -308,6 +328,7 @@ impl InkwellShell {
             .child(
                 self.toolbar_button(
                     ("tb-redo", 1),
+                    "Redo",
                     LucideIcon::Redo2,
                     15.,
                     theme,
@@ -321,6 +342,7 @@ impl InkwellShell {
             .child(
                 self.toolbar_button(
                     ("tb-bold", 2),
+                    "Bold",
                     LucideIcon::Bold,
                     15.,
                     theme,
@@ -331,6 +353,7 @@ impl InkwellShell {
             .child(
                 self.toolbar_button(
                     ("tb-italic", 3),
+                    "Italic",
                     LucideIcon::Italic,
                     15.,
                     theme,
@@ -341,6 +364,7 @@ impl InkwellShell {
             .child(
                 self.toolbar_button(
                     ("tb-strike", 4),
+                    "Strikethrough",
                     LucideIcon::Strikethrough,
                     15.,
                     theme,
@@ -351,6 +375,7 @@ impl InkwellShell {
             .child(
                 self.toolbar_button(
                     ("tb-code", 5),
+                    "Inline Code",
                     LucideIcon::Code,
                     15.,
                     theme,
@@ -362,6 +387,7 @@ impl InkwellShell {
             .child(
                 self.toolbar_button(
                     ("tb-h1", 6),
+                    "Heading 1",
                     LucideIcon::Heading1,
                     16.,
                     theme,
@@ -372,6 +398,7 @@ impl InkwellShell {
             .child(
                 self.toolbar_button(
                     ("tb-h2", 7),
+                    "Heading 2",
                     LucideIcon::Heading2,
                     16.,
                     theme,
@@ -382,6 +409,7 @@ impl InkwellShell {
             .child(
                 self.toolbar_button(
                     ("tb-h3", 8),
+                    "Heading 3",
                     LucideIcon::Heading3,
                     16.,
                     theme,
@@ -393,6 +421,7 @@ impl InkwellShell {
             .child(
                 self.toolbar_button(
                     ("tb-ul", 9),
+                    "Bulleted List",
                     LucideIcon::List,
                     16.,
                     theme,
@@ -403,6 +432,7 @@ impl InkwellShell {
             .child(
                 self.toolbar_button(
                     ("tb-ol", 10),
+                    "Numbered List",
                     LucideIcon::ListOrdered,
                     16.,
                     theme,
@@ -413,6 +443,7 @@ impl InkwellShell {
             .child(
                 self.toolbar_button(
                     ("tb-task", 11),
+                    "Task List",
                     LucideIcon::ListTodo,
                     16.,
                     theme,
@@ -424,6 +455,7 @@ impl InkwellShell {
             .child(
                 self.toolbar_button(
                     ("tb-quote", 12),
+                    "Block Quote",
                     LucideIcon::Quote,
                     15.,
                     theme,
@@ -434,6 +466,7 @@ impl InkwellShell {
             .child(
                 self.toolbar_button(
                     ("tb-codeblock", 13),
+                    "Code Block",
                     LucideIcon::SquareCode,
                     15.,
                     theme,
@@ -444,6 +477,7 @@ impl InkwellShell {
             .child(
                 self.toolbar_button(
                     ("tb-link", 14),
+                    "Insert Link",
                     LucideIcon::Link,
                     15.,
                     theme,
@@ -454,6 +488,7 @@ impl InkwellShell {
             .child(
                 self.toolbar_button(
                     ("tb-hr", 15),
+                    "Horizontal Rule",
                     LucideIcon::Minus,
                     16.,
                     theme,
@@ -482,7 +517,7 @@ impl InkwellShell {
         self.scroll_caret_into_view(cx);
         let theme = self.current_theme();
         let editor_leftmost =
-            !self.data.settings.sidebarVisible && !self.data.settings.noteListVisible;
+            !self.distraction_free && !self.data.settings.sidebarVisible && !self.data.settings.noteListVisible;
         let editor_strip = !window.is_fullscreen() && !window.is_simple_fullscreen();
         let Some(note) = self.selected_note().cloned() else {
             let empty = div()
@@ -508,6 +543,15 @@ impl InkwellShell {
         let read_only = note.deletedAt.is_some();
         let show_toolbar = self.data.settings.showToolbar && !read_only && self.editor_mode != EditorMode::Preview;
         let title_focused = self.title_editor.read(cx).is_focused(window);
+        let row_right = window.viewport_size().width.as_f32() - 14.;
+        let more_x = row_right - 28.;
+        let seg_x = more_x - 8. - 90.;
+        let pin_x = seg_x - 8. - 28.;
+        let seg_bottom_left = |i: usize| (seg_x + 2. + i as f32 * 29., 35.);
+        let pin_bottom_left = (pin_x, 37.);
+        let more_bottom_left = (more_x, 37.);
+        let pin_show_focus = window.last_input_was_keyboard() && self.pin_focus.is_focused(window);
+        let more_show_focus = window.last_input_was_keyboard() && self.more_focus.is_focused(window);
 
         let mut section = div()
             .relative()
@@ -519,6 +563,9 @@ impl InkwellShell {
             .flex_col();
 
         if read_only {
+            if editor_leftmost && editor_strip && cfg!(target_os = "macos") {
+                section = section.child(self.chrome_strip(theme.editor(), cx));
+            }
             section = section.child(self.render_trash_banner(&note, &theme, cx));
         }
 
@@ -530,7 +577,7 @@ impl InkwellShell {
             .flex()
             .items_center()
             .gap(px(8.))
-            .pl(if editor_leftmost { px(60.) } else { px(32.) })
+            .pl(header_left_padding(window, editor_leftmost, 32.))
             .pr(px(14.))
             .child(self.header_drag(theme.editor(), cx))
             .child(
@@ -545,9 +592,14 @@ impl InkwellShell {
             );
         if !read_only {
             let pinned = note.pinned;
+            let pin_label = if pinned { "Unpin Note" } else { "Pin Note" };
             title_row = title_row.child(
                 div()
                     .id("pin-btn")
+                    .aria_label(pin_label)
+                    .track_focus(&self.pin_focus)
+                    .tab_stop(true)
+                    .tooltip(icon_tooltip(&theme, pin_label))
                     .size(px(28.))
                     .rounded(px(6.))
                     .flex()
@@ -566,6 +618,9 @@ impl InkwellShell {
                     .cursor_pointer()
                     .hover(|s| s.bg(theme.hover()))
                     .child(icon_color(LucideIcon::Pin, 16., if pinned { theme.accent_text() } else { theme.text_2() }))
+                    .when(pin_show_focus, |el| {
+                        el.child(focus_icon_tooltip(&theme, pin_label, pin_bottom_left))
+                    })
                     .on_click(cx.listener(|this, _, _window, cx| {
                         this.toggle_pin(cx);
                     })),
@@ -579,12 +634,16 @@ impl InkwellShell {
             .p(px(2.))
             .rounded(px(7.))
             .bg(theme.hover())
-            .child(self.seg_button(0, LucideIcon::SquarePen, EditorMode::Edit, &theme, cx))
-            .child(self.seg_button(1, LucideIcon::Columns2, EditorMode::Split, &theme, cx))
-            .child(self.seg_button(2, LucideIcon::Eye, EditorMode::Preview, &theme, cx));
+            .child(self.seg_button(0, LucideIcon::SquarePen, EditorMode::Edit, &theme, window, &self.mode_focus[0], seg_bottom_left(0), cx))
+            .child(self.seg_button(1, LucideIcon::Columns2, EditorMode::Split, &theme, window, &self.mode_focus[1], seg_bottom_left(1), cx))
+            .child(self.seg_button(2, LucideIcon::Eye, EditorMode::Preview, &theme, window, &self.mode_focus[2], seg_bottom_left(2), cx));
         title_row = title_row.child(segmented).child(
             div()
                 .id("note-more-btn")
+                .aria_label("More Note Actions")
+                .track_focus(&self.more_focus)
+                .tab_stop(true)
+                .tooltip(icon_tooltip(&theme, "More Note Actions"))
                 .size(px(28.))
                 .rounded(px(6.))
                 .flex()
@@ -594,6 +653,9 @@ impl InkwellShell {
                 .cursor_pointer()
                 .hover(|s| s.bg(theme.hover()))
                 .child(icon_color(LucideIcon::Ellipsis, 17., theme.text_2()))
+                .when(more_show_focus, |el| {
+                    el.child(focus_icon_tooltip(&theme, "More Note Actions", more_bottom_left))
+                })
                 .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     this.open_note_more_menu(&more_id, event.position(), window, cx);
                 })),
@@ -798,36 +860,7 @@ impl InkwellShell {
             }
             status = status.child(cursor);
         }
-        let back_button = div()
-            .id(SharedString::from("editor-history-back"))
-            .size(px(22.))
-            .rounded(px(5.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_color(theme.text_3())
-            .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
-            .child(icon_color(LucideIcon::ChevronLeft, 14., theme.text_3()))
-            .on_click(cx.listener(|this, _event, window, cx| {
-                this.navigate_history(false, window, cx);
-            }));
-        let forward_button = div()
-            .id(SharedString::from("editor-history-forward"))
-            .size(px(22.))
-            .rounded(px(5.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_color(theme.text_3())
-            .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
-            .child(icon_color(LucideIcon::ChevronRight, 14., theme.text_3()))
-            .on_click(cx.listener(|this, _event, window, cx| {
-                this.navigate_history(true, window, cx);
-            }));
-        status = status
-            .child(back_button)
-            .child(forward_button)
-            .child(div().flex_1())
+        status = status.child(div().flex_1())
             .child(format!("{words} {}", if words == 1 { "word" } else { "words" }))
             .child(format!("{chars} chars"));
         section = section.child(status);

@@ -235,16 +235,6 @@ impl InkwellShell {
                     self.select_all_visible(window, cx);
                 }
             }
-            ShortcutId::Back => {
-                if not_editable {
-                    self.navigate_history(false, window, cx);
-                }
-            }
-            ShortcutId::Forward => {
-                if not_editable {
-                    self.navigate_history(true, window, cx);
-                }
-            }
         }
     }
 }

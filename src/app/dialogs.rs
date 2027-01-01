@@ -221,7 +221,6 @@ impl InkwellShell {
                 }
             }
             DialogState::RenameTag { id } => {
-                eprintln!("INK_TAG submit-rename id={id} name={:?}", self.dialog_name);
                 let name = clean_tag_name(&self.dialog_name);
                 let color = self.dialog_color.clone();
                 if name.is_empty() {

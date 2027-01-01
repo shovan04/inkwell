@@ -38,6 +38,70 @@ use highlight::Span as HighlightSpan;
 use preview::{Block, Inline};
 use theme::Theme;
 
+#[cfg(target_os = "macos")]
+const TRAFFIC_LIGHT_LEFT: f32 = 8.;
+
+fn header_left_padding(window: &Window, leftmost: bool, padding: f32) -> Pixels {
+    #[cfg(target_os = "macos")]
+    if leftmost && !window.is_fullscreen() && !window.is_simple_fullscreen() {
+        // The native buttons are 14 pt across with 23 pt between origins.
+        return px(padding.max(TRAFFIC_LIGHT_LEFT + 2. * 23. + 14. + 10.));
+    }
+    let _ = (window, leftmost);
+    px(padding)
+}
+
+fn icon_tooltip(theme: &Theme, label: &'static str) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + use<> {
+    let theme = theme.clone();
+    move |_, cx| cx.new(|_| IconTooltip { theme: theme.clone(), label }).into()
+}
+
+struct IconTooltip {
+    theme: Theme,
+    label: &'static str,
+}
+
+impl IconTooltip {
+    fn label(theme: &Theme, label: &'static str) -> Div {
+        div()
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(5.))
+            .border_1()
+            .border_color(theme.border())
+            .bg(theme.elevated())
+            .text_color(theme.text())
+            .text_size(px(12.))
+            .whitespace_nowrap()
+            .child(label)
+    }
+}
+
+impl Render for IconTooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Self::label(&self.theme, self.label)
+    }
+}
+
+/// Floating label shown when an icon-only control has keyboard focus.
+/// Positioned above-left of the control's bottom-left corner, in window
+/// coordinates, so it stays inside the window and near the control.
+fn focus_icon_tooltip(
+    theme: &Theme,
+    label: &'static str,
+    bottom_left: (f32, f32),
+) -> AnyElement {
+    let theme = theme.clone();
+    deferred(
+        anchored()
+            .anchor(gpui::Anchor::BottomRight)
+            .position(point(px(bottom_left.0 - 4.), px(bottom_left.1 - 4.)))
+            .snap_to_window()
+            .child(IconTooltip::label(&theme, label)),
+    )
+    .into_any_element()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ShortcutId {
     NewNote,
@@ -78,8 +142,6 @@ enum ShortcutId {
     Trash,
     DeletePermanently,
     SelectAll,
-    Back,
-    Forward,
     Fullscreen,
     Minimize,
     Zoom,
@@ -1050,12 +1112,13 @@ struct InkwellShell {
     link_picker_active: usize,
     link_picker_focus: FocusHandle,
     link_picker_scroll: ScrollHandle,
-    history_past: Vec<String>,
-    history_future: Vec<String>,
     editor_mode: EditorMode,
     distraction_free: bool,
     title_editor: Entity<TextEditor>,
     body_editor: Entity<TextEditor>,
+    pin_focus: FocusHandle,
+    mode_focus: [FocusHandle; 3],
+    more_focus: FocusHandle,
     preview_cache: Option<(String, Vec<Block>)>,
     preview_scroll: ScrollHandle,
     diagram_zoom: HashMap<u64, f32>,
@@ -1077,6 +1140,7 @@ struct InkwellShell {
     caret_scroll_pending: bool,
     last_caret_key: (usize, usize, usize, usize),
     root_focus: FocusHandle,
+    sidebar_footer_focus: [FocusHandle; 3],
     _subscriptions: Vec<Subscription>,
 }
 
@@ -1362,8 +1426,6 @@ impl InkwellShell {
             link_picker_active: 0,
             link_picker_focus,
             link_picker_scroll: ScrollHandle::new(),
-            history_past: Vec::new(),
-            history_future: Vec::new(),
             palette_open: false,
             palette_query: String::new(),
             palette_selected: 0,
@@ -1382,6 +1444,10 @@ impl InkwellShell {
             caret_scroll_pending: false,
             last_caret_key: (0, 0, 0, 0),
             root_focus,
+            sidebar_footer_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            pin_focus: cx.focus_handle().tab_stop(true),
+            mode_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            more_focus: cx.focus_handle().tab_stop(true),
             _subscriptions: vec![title_sub, body_sub, tag_sub, dialog_sub],
         }
     }
@@ -1663,6 +1729,20 @@ impl Render for InkwellShell {
             .id("root")
             .relative()
             .track_focus(&self.root_focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "tab"
+                    && !this.any_overlay_open()
+                    && !this.distraction_free
+                    && this.data.settings.sidebarVisible
+                {
+                    if event.keystroke.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    cx.notify();
+                }
+            }))
             .on_action(cx.listener(Self::toggle_palette))
             .on_action(cx.listener(Self::dismiss_palette))
             .on_action(cx.listener(Self::new_note_action))
@@ -1911,13 +1991,6 @@ fn bind_shortcuts(cx: &mut App) {
         KeyBinding::new(delete_key, RunShortcut { id: ShortcutId::DeletePermanently }, Some("!Editor")),
     ]);
     bind_mod!(cx, ShortcutId::SelectAll, "a");
-    if cfg!(target_os = "macos") {
-        bind_run(cx, ShortcutId::Back, "cmd-left");
-        bind_run(cx, ShortcutId::Forward, "cmd-right");
-    } else {
-        bind_run(cx, ShortcutId::Back, "alt-left");
-        bind_run(cx, ShortcutId::Forward, "alt-right");
-    }
 }
 
 pub(crate) fn run() {
@@ -1946,7 +2019,7 @@ pub(crate) fn run() {
             {
                 options.titlebar = Some(TitlebarOptions {
                     appears_transparent: true,
-                    traffic_light_position: Some(point(px(8.), px(12.))),
+                    traffic_light_position: Some(point(px(TRAFFIC_LIGHT_LEFT), px(12.))),
                     ..Default::default()
                 });
                 options.app_owns_titlebar_drag = true;

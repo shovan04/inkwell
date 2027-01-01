@@ -130,7 +130,6 @@ impl InkwellShell {
     ) {
         let ks = &event.keystroke;
         if apply_field_deletion(&mut self.search, ks) {
-            eprintln!("INK_SEARCH key={:?} alt={} cmd={} -> {:?}", ks.key, ks.modifiers.alt, ks.modifiers.platform, self.search);
             self.selected_ids = self.selected_note_id.iter().cloned().collect();
             cx.stop_propagation();
             cx.notify();

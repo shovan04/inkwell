@@ -306,7 +306,7 @@ impl InkwellShell {
                     .items_center()
                     .justify_between()
                     .h(px(46.))
-                    .pl(if list_leftmost { px(32.) } else { px(14.) })
+                    .pl(header_left_padding(window, list_leftmost, 14.))
                     .pr(px(14.))
                     .child(self.header_drag(theme.list(), cx))
                     .child(
@@ -330,7 +330,7 @@ impl InkwellShell {
                             )
                             .child(
                                 div()
-                                    .id("templates-new-template")
+                                    .id("templates-new-template").aria_label("New Template").tooltip(icon_tooltip(&theme, "New Template"))
                                     .size(px(22.))
                                     .rounded(px(6.))
                                     .flex()
@@ -368,7 +368,7 @@ impl InkwellShell {
                     .child(div().flex_1().text_size(px(12.5))
                         .text_color(if query.is_empty() { theme.text_3() } else { theme.text() })
                         .child(if query.is_empty() { "Filter templates".to_string() } else { self.search.clone() }))
-                    .when(!query.is_empty(), |el| el.child(div().id("clear-template-filter")
+                    .when(!query.is_empty(), |el| el.child(div().id("clear-template-filter").aria_label("Clear Filter").tooltip(icon_tooltip(&theme, "Clear Filter"))
                         .child(icon_color(LucideIcon::X, 13., theme.text_3()))
                         .on_click(cx.listener(|this, _, _, cx| { this.search.clear(); cx.notify(); })))) ))
             .child(
@@ -436,7 +436,7 @@ impl InkwellShell {
         };
         let detail = div().relative().flex_1().min_w(px(0.)).min_h(px(0.)).h_full().flex().flex_col().bg(theme.editor())
             .child(div().flex_none().relative()
-                .pl(if detail_leftmost { px(48.) } else { px(20.) })
+                .pl(px(20.))
                 .pr(px(20.))
                 .py(px(12.))
                 .flex()
@@ -444,7 +444,8 @@ impl InkwellShell {
                 .gap(px(10.))
                 .child(self.header_drag(theme.editor(), cx))
                 .border_b_1().border_color(theme.border_subtle())
-                .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD)
+                .child(div().pl(header_left_padding(window, detail_leftmost, 20.) - px(20.))
+                    .text_size(px(22.)).font_weight(FontWeight::BOLD)
                     .text_color(theme.text()).child(entry.name.clone()))
                 .child(div().flex().items_center().gap(px(8.))
                     .child(div().flex_1().min_w(px(0.)).text_size(px(12.)).text_color(theme.text_2())
@@ -555,7 +556,7 @@ impl InkwellShell {
                     .items_center()
                     .justify_between()
                     .h(px(46.))
-                    .pl(if list_leftmost { px(32.) } else { px(14.) })
+                    .pl(header_left_padding(window, list_leftmost, 14.))
                     .pr(px(14.))
                     .child(self.header_drag(theme.list(), cx))
                     .child(
@@ -576,7 +577,7 @@ impl InkwellShell {
                             .when_some(tag_to_edit, |el, tag_id| {
                                 el.child(
                                     div()
-                                        .id("edit-tag-btn")
+                                        .id("edit-tag-btn").aria_label("Edit Tag").tooltip(icon_tooltip(&theme, "Edit Tag"))
                                         .size(px(28.))
                                         .rounded(px(6.))
                                         .flex()
@@ -597,7 +598,7 @@ impl InkwellShell {
                             })
                             .child(
                                 div()
-                                    .id("new-note-btn")
+                                    .id("new-note-btn").aria_label("New Note").tooltip(icon_tooltip(&theme, "New Note"))
                                     .size(px(28.))
                                     .rounded(px(6.))
                                     .flex()
@@ -692,7 +693,7 @@ impl InkwellShell {
         if has_query {
             search_box = search_box.child(
                 div()
-                    .id("search-clear")
+                    .id("search-clear").aria_label("Clear Filter").tooltip(icon_tooltip(&theme, "Clear Filter"))
                     .size(px(18.))
                     .rounded(px(4.))
                     .flex()
