@@ -1837,7 +1837,7 @@ fn bind_shortcuts(cx: &mut App) {
     bind_mod!(cx, ShortcutId::NewNotebook, "n", shift);
     bind_mod!(cx, ShortcutId::Palette, "k");
     bind_mod!(cx, ShortcutId::TemplatePicker, "t");
-    bind_mod!(cx, ShortcutId::Settings, "comma");
+    bind_mod!(cx, ShortcutId::Settings, ",");
     bind_mod!(cx, ShortcutId::ToggleSidebar, "/");
     bind_mod!(cx, ShortcutId::ToggleNoteList, "l", shift);
     if cfg!(target_os = "macos") {

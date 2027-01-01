@@ -7,6 +7,26 @@ impl InkwellShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(
+            id,
+            ShortcutId::SettingsNextTab
+                | ShortcutId::SettingsPrevTab
+                | ShortcutId::Settings
+                | ShortcutId::Fullscreen
+        ) {
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open("/tmp/inkwell_debug.log")
+            {
+                use std::io::Write;
+                let _ = writeln!(
+                    f,
+                    "shortcut {:?} settings_open={}",
+                    id, self.settings_open
+                );
+            }
+        }
         if self.palette_open {
             if id == ShortcutId::Palette {
                 self.toggle_palette(&TogglePalette, window, cx);

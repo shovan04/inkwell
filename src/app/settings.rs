@@ -1087,6 +1087,14 @@ impl InkwellShell {
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Ok(tab) = std::env::var("INKWELL_DEBUG_TAB") {
+            self.settings_tab = match tab.as_str() {
+                "Data" => SettingsTab::Data,
+                "Plugins" => SettingsTab::Plugins,
+                "About" => SettingsTab::About,
+                _ => self.settings_tab,
+            };
+        }
         self.link_picker_open = false;
         self.capture_overlay_focus(window, cx);
         self.settings_open = true;
@@ -1104,6 +1112,14 @@ impl InkwellShell {
 
     pub(super) fn set_settings_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
         self.settings_tab = tab;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open("/tmp/inkwell_debug.log")
+        {
+            use std::io::Write;
+            let _ = writeln!(f, "tab {:?}", tab);
+        }
         cx.notify();
     }
 
