@@ -31,6 +31,10 @@ impl InkwellShell {
     }
 
     pub(super) fn on_body_changed(&mut self, editor: Entity<TextEditor>, cx: &mut Context<Self>) {
+        let (images, paste_error) = editor.update(cx, |editor, _| editor.take_pasted_images());
+        if let Some(error) = paste_error {
+            self.push_toast(error, ToastKind::Error, cx);
+        }
         let content = editor.read(cx).content().to_string();
         let (line, col, selected) = editor.read(cx).cursor_info();
         let caret_key = (line, col, selected, content.len());
@@ -48,6 +52,7 @@ impl InkwellShell {
             changed = true;
         }
         if changed {
+            self.data.attachments.extend(images);
             self.preview_cache = None;
             self.persist();
         }

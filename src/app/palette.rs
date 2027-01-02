@@ -13,7 +13,7 @@ pub(super) struct PaletteItem<'a> {
     pub keys: Option<String>,
     pub icon: LucideIcon,
     pub action: PaletteAction,
-    pub matched_body: Option<&'a str>,
+    pub body: Option<&'a str>,
     pub matched_keys: bool,
 }
 
@@ -67,17 +67,28 @@ pub(super) fn note_highlight_terms(query: &str, title: &str, body: &str) -> Vec<
 }
 
 pub(super) fn result_excerpt(query: &str, body: &str) -> Option<(String, Vec<String>)> {
+    if body.trim().is_empty() {
+        return None;
+    }
     let plain = preview::strip_markdown(body);
     let terms = result_highlight_terms(query, &plain);
     if !search::highlight_ranges(&plain, &terms).is_empty() {
         return Some((search::excerpt_around(&plain, &terms, 24), terms));
     }
 
-    // Markdown destinations and other source-only matches are absent from rendered text.
-    let source = body.split_whitespace().collect::<Vec<_>>().join(" ");
-    let terms = result_highlight_terms(query, &source);
-    (!search::highlight_ranges(&source, &terms).is_empty())
-        .then(|| (search::excerpt_around(&source, &terms, 24), terms))
+    // A match in Markdown source may be absent from the rendered text.
+    if !terms.is_empty() || plain.is_empty() {
+        let source = body.split_whitespace().collect::<Vec<_>>().join(" ");
+        let source_terms = result_highlight_terms(query, &source);
+        if plain.is_empty() || !search::highlight_ranges(&source, &source_terms).is_empty() {
+            return Some((
+                search::excerpt_around(&source, &source_terms, 24),
+                source_terms,
+            ));
+        }
+    }
+
+    Some((search::excerpt_around(&plain, &[], 24), Vec::new()))
 }
 
 pub(super) fn filtered_items<'a>(data: &'a PersistedData, query: &str) -> Vec<PaletteItem<'a>> {
@@ -86,7 +97,7 @@ pub(super) fn filtered_items<'a>(data: &'a PersistedData, query: &str) -> Vec<Pa
     let terms: Vec<_> = query.split_whitespace().collect();
     let key_query = normalize_shortcut(&query);
     let mut results = Vec::new();
-    let mut push = |mut item: PaletteItem<'a>, body: Option<&'a str>, key: Option<&str>| {
+    let mut push = |mut item: PaletteItem<'a>, key: Option<&str>| {
         let key_score = key.and_then(|key| match_shortcut(&key_query, key));
         let score = if query.is_empty() {
             Some((0, 0))
@@ -95,7 +106,7 @@ pub(super) fn filtered_items<'a>(data: &'a PersistedData, query: &str) -> Vec<Pa
         } else if let Some(score) = match_label(&query, &terms, &item.label) {
             Some((1, score))
         } else {
-            body.and_then(|body| {
+            item.body.and_then(|body| {
                 let body = body.to_lowercase();
                 if body.contains(&query) {
                     Some((2, 0))
@@ -105,7 +116,6 @@ pub(super) fn filtered_items<'a>(data: &'a PersistedData, query: &str) -> Vec<Pa
             })
         };
         if let Some(score) = score {
-            item.matched_body = if score.0 == 2 { body } else { None };
             item.matched_keys = key_score.is_some();
             results.push((score, item));
         }
@@ -119,10 +129,9 @@ pub(super) fn filtered_items<'a>(data: &'a PersistedData, query: &str) -> Vec<Pa
                 keys: None,
                 icon: LucideIcon::Star,
                 action: PaletteAction::View(View::Pinned),
-                matched_body: None,
+                body: None,
                 matched_keys: false,
             },
-            None,
             None,
         );
     }
@@ -135,10 +144,9 @@ pub(super) fn filtered_items<'a>(data: &'a PersistedData, query: &str) -> Vec<Pa
                     keys: None,
                     icon: nb_icon(notebook),
                     action: PaletteAction::View(View::Notebook(notebook.id.clone())),
-                    matched_body: None,
+                    body: None,
                     matched_keys: false,
                 },
-                None,
                 None,
             );
         }
@@ -152,10 +160,9 @@ pub(super) fn filtered_items<'a>(data: &'a PersistedData, query: &str) -> Vec<Pa
                     keys: None,
                     icon: LucideIcon::Tag,
                     action: PaletteAction::View(View::Tag(tag.id.clone())),
-                    matched_body: None,
+                    body: None,
                     matched_keys: false,
                 },
-                None,
                 None,
             );
         }
@@ -169,10 +176,9 @@ pub(super) fn filtered_items<'a>(data: &'a PersistedData, query: &str) -> Vec<Pa
                     keys: Some(shortcut.display_key()),
                     icon: LucideIcon::Command,
                     action: PaletteAction::Shortcut(shortcut.id),
-                    matched_body: None,
+                    body: None,
                     matched_keys: false,
                 },
-                None,
                 Some(shortcut.key),
             );
         }
@@ -193,10 +199,9 @@ pub(super) fn filtered_items<'a>(data: &'a PersistedData, query: &str) -> Vec<Pa
                     keys: None,
                     icon: LucideIcon::FileText,
                     action: PaletteAction::Note(note.id.clone()),
-                    matched_body: None,
+                    body: Some(note.body.as_str()),
                     matched_keys: false,
                 },
-                Some(&note.body),
                 None,
             );
         }
@@ -368,7 +373,7 @@ mod tests {
             .iter()
             .find(|item| item.label == "Team notes")
             .unwrap();
-        let (excerpt, terms) = result_excerpt(query, body.matched_body.unwrap()).unwrap();
+        let (excerpt, terms) = result_excerpt(query, body.body.unwrap()).unwrap();
         assert!(excerpt.starts_with('…'));
         assert!(!excerpt.contains("**"));
         let matches: Vec<_> = search::highlight_ranges(&excerpt, &terms)
@@ -376,6 +381,35 @@ mod tests {
             .map(|(start, end)| &excerpt[start..end])
             .collect();
         assert_eq!(matches, ["Planning"]);
+    }
+
+    #[test]
+    fn title_matches_keep_the_note_body_and_show_context() {
+        let data = data::seed_data();
+        let results = filtered_items(&data, "thinking");
+        let note = results
+            .iter()
+            .find(|item| item.label == "Reading notes — Thinking in Systems")
+            .unwrap();
+        let (excerpt, terms) = result_excerpt("thinking", note.body.unwrap()).unwrap();
+        assert!(excerpt.contains("Source: Thinking in Systems"));
+        let matches: Vec<_> = search::highlight_ranges(&excerpt, &terms)
+            .into_iter()
+            .map(|(start, end)| &excerpt[start..end])
+            .collect();
+        assert_eq!(matches, ["Thinking"]);
+    }
+
+    #[test]
+    fn title_only_matches_show_opening_text_without_a_false_highlight() {
+        let mut data = data::seed_data();
+        data.notes[0].title = "Uruguay".into();
+        data.notes[0].body = "**Opening paragraph** with enough context for an excerpt.".into();
+        let results = filtered_items(&data, "n uruguay");
+        let (excerpt, terms) = result_excerpt("n uruguay", results[0].body.unwrap()).unwrap();
+        assert!(excerpt.starts_with("Opening paragraph"));
+        assert!(terms.is_empty());
+        assert!(result_excerpt("n uruguay", "   ").is_none());
     }
 
     #[test]

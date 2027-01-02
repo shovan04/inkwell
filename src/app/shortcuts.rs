@@ -105,6 +105,7 @@ pub(super) const SHORTCUT_GROUPS: &[(&str, &[Shortcut])] = &[
 ];
 
 pub(super) fn bind_shortcuts(cx: &mut App) {
+    cx.bind_keys([dialogs::submit_dialog_binding()]);
     cx.bind_keys(SHORTCUT_GROUPS.iter().flat_map(|(_, shortcuts)| {
         shortcuts.iter().map(Shortcut::binding)
     }));

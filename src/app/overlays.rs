@@ -147,7 +147,7 @@ impl InkwellShell {
             };
             let highlight_bg = theme.highlight_background();
             let terms = palette::result_highlight_terms(&self.palette_query, &item.label);
-            let excerpt = item.matched_body
+            let excerpt = item.body
                 .and_then(|body| palette::result_excerpt(&self.palette_query, body));
             let mut result_text = div()
                 .flex_1()
@@ -482,6 +482,7 @@ impl InkwellShell {
             .rounded(px(10.))
             .track_focus(&self.menu_focus)
             .on_key_down(cx.listener(Self::menu_key_down))
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
             .children(items);
         div()
             .absolute()
@@ -489,17 +490,7 @@ impl InkwellShell {
             .left(px(0.))
             .w_full()
             .h_full()
-            .child(
-                div()
-                    .absolute()
-                    .top(px(0.))
-                    .left(px(0.))
-                    .w_full()
-                    .h_full()
-                    .bg(rgba(0x00000000))
-                    .occlude()
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_menu(cx))),
-            )
+            .occlude()
             .child(div().absolute().left(px(placed.x)).top(px(placed.y)).child(card))
             .into_any_element()
     }
@@ -698,6 +689,8 @@ impl InkwellShell {
                             .child(status_label(&entry.status)),
                     );
                 div()
+                    .flex_1()
+                    .min_w(px(0.))
                     .flex()
                     .flex_col()
                     .h_full()
@@ -735,6 +728,7 @@ impl InkwellShell {
             }
             None => div()
                 .flex_1()
+                .min_w(px(0.))
                 .flex()
                 .flex_col()
                 .items_center()
@@ -1190,10 +1184,12 @@ impl InkwellShell {
             .child(
                 div()
                     .id("dialog-card")
+                    .key_context("Dialog")
+                    .on_action(cx.listener(Self::confirm_dialog))
                     .track_focus(&self.dialog_focus)
                     .capture_key_down(cx.listener(Self::dialog_key_down))
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        this.close_dialog(cx);
+                    .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                        this.dismiss_dialog(window, cx);
                     }))
                     .w(px(460.))
                     .max_w_full()
@@ -1271,8 +1267,8 @@ impl InkwellShell {
                                     .cursor_pointer()
                                     .hover(|s| s.bg(theme.hover()).text_color(theme.text()))
                                     .child(icon_color(LucideIcon::X, 15., theme.text_3()))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.close_dialog(cx);
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.dismiss_dialog(window, cx);
                                     })),
                             ),
                     )
@@ -1311,8 +1307,8 @@ impl InkwellShell {
                                     .cursor_pointer()
                                     .hover(|s| s.bg(theme.hover_strong()))
                                     .child("Cancel")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.close_dialog(cx);
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.dismiss_dialog(window, cx);
                                     })),
                             )
                             .child(

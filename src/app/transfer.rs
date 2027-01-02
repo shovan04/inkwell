@@ -102,9 +102,10 @@ impl InkwellShell {
             | pulldown_cmark::Options::ENABLE_TASKLISTS
             | pulldown_cmark::Options::ENABLE_MATH
             | pulldown_cmark::Options::ENABLE_FOOTNOTES;
+        let markdown = crate::attachments::portable_markdown(&note.body, &self.data.attachments);
         pulldown_cmark::html::push_html(
             &mut body,
-            pulldown_cmark::Parser::new_ext(&note.body, options),
+            pulldown_cmark::Parser::new_ext(&markdown, options),
         );
         let theme = self.current_theme();
         let title = if note.title.trim().is_empty() {
@@ -113,7 +114,7 @@ impl InkwellShell {
             note.title.trim()
         };
         format!(
-            "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>{}</title>\n<style>\n  body {{ font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif; color: {}; background: {}; max-width: 780px; margin: 40px auto; padding: 0 24px 80px; line-height: 1.7; }}\n  h1,h2,h3,h4,h5,h6 {{ color: {}; line-height: 1.3; }}\n  code {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 90%; background: {}; padding: 2px 5px; border-radius: 4px; }}\n  pre {{ background: {}; padding: 14px 16px; border-radius: 8px; overflow: auto; }}\n  pre code {{ background: none; padding: 0; }}\n  blockquote {{ border-left: 3px solid {}; margin: 0; padding-left: 14px; color: {}; }}\n  table {{ border-collapse: collapse; width: 100%; }}\n  th,td {{ border: 1px solid {}; padding: 6px 10px; text-align: left; }}\n</style>\n</head>\n<body>\n<h1>{}</h1>\n{}\n</body>\n</html>\n",
+            "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>{}</title>\n<style>\n  body {{ font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif; color: {}; background: {}; max-width: 780px; margin: 40px auto; padding: 0 24px 80px; line-height: 1.7; }}\n  h1,h2,h3,h4,h5,h6 {{ color: {}; line-height: 1.3; }}\n  code {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 90%; background: {}; padding: 2px 5px; border-radius: 4px; }}\n  pre {{ background: {}; padding: 14px 16px; border-radius: 8px; overflow: auto; }}\n  pre code {{ background: none; padding: 0; }}\n  blockquote {{ border-left: 3px solid {}; margin: 0; padding-left: 14px; color: {}; }}\n  img {{ max-width: 100%; height: auto; }}\n  table {{ border-collapse: collapse; width: 100%; }}\n  th,td {{ border: 1px solid {}; padding: 6px 10px; text-align: left; }}\n</style>\n</head>\n<body>\n<h1>{}</h1>\n{}\n</body>\n</html>\n",
             html_escape(title),
             rgba_hex(theme.text()),
             rgba_hex(theme.editor()),
