@@ -226,13 +226,11 @@ macOS notarization are not configured.
 
 ## Contributing
 
-Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and the
-[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before opening a pull request. Keep changes
-focused, run `npm run typecheck`, `npm run build`, and `npm run test:e2e`, and do not
-commit build artifacts, local data, or credentials. The project is clean-room: do not
-include Inkdrop code/assets/branding/copied text; see [LICENSE](LICENSE) and
-[PLAN.md](PLAN.md). Dependency overrides keep the toolchain patched — `npm audit`
-should report 0 vulnerabilities.
+Please read [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before opening a pull request. For the
+native Rust app, run `cargo check --locked` and `cargo test --locked`. The
+contributor guide covers isolated workspaces for manual testing and macOS
+packaging.
 
 ## License & legal
 
