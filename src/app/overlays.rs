@@ -163,13 +163,15 @@ impl InkwellShell {
                         .text_color(theme.text())
                         .child(highlighted_text(&item.label, &terms, highlight_bg)),
                 );
-            let row_height = if excerpt.is_some() { 52. } else { 42. };
+            let has_excerpt = excerpt.is_some();
             if let Some((snippet, terms)) = excerpt {
                 result_text = result_text.child(
                     div()
-                        .whitespace_nowrap()
+                        .whitespace_normal()
+                        .line_clamp(3)
                         .text_ellipsis()
                         .text_size(px(11.))
+                        .line_height(px(15.))
                         .text_color(theme.text_2())
                         .child(highlighted_text(&snippet, &terms, highlight_bg)),
                 );
@@ -179,7 +181,8 @@ impl InkwellShell {
                 div()
                     .id(("palette-item", i))
                     .flex_shrink_0()
-                    .h(px(row_height))
+                    .min_h(px(if has_excerpt { 52. } else { 42. }))
+                    .when(has_excerpt, |row| row.py(px(7.)))
                     .px_3()
                     .flex()
                     .items_center()

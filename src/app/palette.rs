@@ -67,13 +67,18 @@ pub(super) fn note_highlight_terms(query: &str, title: &str, body: &str) -> Vec<
 }
 
 pub(super) fn result_excerpt(query: &str, body: &str) -> Option<(String, Vec<String>)> {
+    const CONTEXT_RADIUS: usize = 100;
+
     if body.trim().is_empty() {
         return None;
     }
     let plain = preview::strip_markdown(body);
     let terms = result_highlight_terms(query, &plain);
     if !search::highlight_ranges(&plain, &terms).is_empty() {
-        return Some((search::excerpt_around(&plain, &terms, 24), terms));
+        return Some((
+            search::excerpt_around(&plain, &terms, CONTEXT_RADIUS),
+            terms,
+        ));
     }
 
     // A match in Markdown source may be absent from the rendered text.
@@ -82,13 +87,16 @@ pub(super) fn result_excerpt(query: &str, body: &str) -> Option<(String, Vec<Str
         let source_terms = result_highlight_terms(query, &source);
         if plain.is_empty() || !search::highlight_ranges(&source, &source_terms).is_empty() {
             return Some((
-                search::excerpt_around(&source, &source_terms, 24),
+                search::excerpt_around(&source, &source_terms, CONTEXT_RADIUS),
                 source_terms,
             ));
         }
     }
 
-    Some((search::excerpt_around(&plain, &[], 24), Vec::new()))
+    Some((
+        search::excerpt_around(&plain, &[], CONTEXT_RADIUS),
+        Vec::new(),
+    ))
 }
 
 pub(super) fn filtered_items<'a>(data: &'a PersistedData, query: &str) -> Vec<PaletteItem<'a>> {
@@ -360,7 +368,7 @@ mod tests {
         let mut data = data::seed_data();
         data.notes[0].title = "Planning".into();
         data.notes[1].title = "Team notes".into();
-        data.notes[1].body = format!("{} **Planning** starts Monday.", "İstanbul ".repeat(20));
+        data.notes[1].body = format!("{} **Planning** starts Monday.", "İstanbul ".repeat(40));
 
         let query = "n plannig";
         let results = filtered_items(&data, query);
@@ -398,6 +406,22 @@ mod tests {
             .map(|(start, end)| &excerpt[start..end])
             .collect();
         assert_eq!(matches, ["Thinking"]);
+    }
+
+    #[test]
+    fn excerpt_keeps_context_on_both_sides_of_a_fuzzy_match() {
+        let filler = "ordinary context ".repeat(20);
+        let body = format!(
+            "{filler}The team outlined risks before the planning meeting, then assigned owners for follow-up work. {filler}"
+        );
+        let (excerpt, terms) = result_excerpt("plannig", &body).unwrap();
+        assert!(excerpt.contains("The team outlined risks before the planning"));
+        assert!(excerpt.contains("assigned owners for follow-up work"));
+        assert!(
+            search::highlight_ranges(&excerpt, &terms)
+                .iter()
+                .any(|&(start, end)| &excerpt[start..end] == "planning")
+        );
     }
 
     #[test]
