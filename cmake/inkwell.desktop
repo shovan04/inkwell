@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Inkwell
+Comment=Markdown notes
+Exec=inkwell
+Icon=inkwell
+Categories=Office;TextEditor;
+Terminal=false

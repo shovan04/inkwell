@@ -6,47 +6,44 @@ clean-room implementation: no Inkdrop code, assets, branding or content is inclu
 
 ![Inkwell overview](docs/screenshots/overview.png)
 
-- **Three panes** — notebooks/tags/statuses, a searchable note list, and a Markdown editor
-  with live preview and split view.
-- **Telescope** — one command palette with scoped sources for commands, notebooks, tags,
-  headings and themes.
-- **Real Markdown** — CodeMirror 6 editing, markdown-it preview with KaTeX, highlight.js,
-  Mermaid, task lists, tables, note links and copy-code buttons.
+- **Three panes** — notebooks/tags/statuses, a searchable note list, and a native Rust editor
+  (GPUI) with live preview and split view.
+- **Telescope** — global fuzzy search for notes, notebooks, tags, commands and keyboard shortcuts
+  (`> `, `b `, `t `, `# `/`n ` prefixes).
+- **Real Markdown** — pulldown-cmark preview (tables, task lists, footnotes, math source
+  blocks, wiki links) with syntect-highlighted code, clickable task checkboxes and a note
+  link picker. Mermaid diagrams use Rusty Mermaid and LaTeX uses RaTeX.
+  Both run in Rust without a browser or helper process. GPUI draws diagram
+  labels and displays cached typeset images. Diagrams include zoom controls
+  and horizontal scrolling.
 - **Notes & organisation** — nested notebooks, coloured tags, statuses, pinning, trash with
-  restore/permanent delete/empty trash, and full-text search with qualifiers and exclusions.
-- **Templates** — 19 built-in templates plus your own; apply to the open note, create a new
-  note, fork/customize, and recent usage.
-- **8 themes** — four dark, four light, with per-appearance memory and live CSS theming.
-- **Local-first** — a single atomic JSON file, autosave, automatic first-save backup, export/
-  import of Markdown/JSON, and optional restore. No network calls by default.
+  restore/permanent delete/empty trash, workspaces, and full-text search with qualifiers.
+- **Templates** — 19 built-in templates plus your own; create/apply, fork/customize, edit
+  custom templates in the Templates workspace, and recent usage.
+- **8 themes** — four dark, four light, with per-appearance memory.
+- **Local-first** — a single atomic JSON file, autosave, first-save backup, and Markdown/JSON
+  export/import (files, folders and backups) via native file dialogs. No network calls.
 
 ## Requirements
 
-- macOS 12+ (or Windows/Linux for the source; packaging is configured for macOS and Linux zip)
-- Node.js 20.19+ (or 22+) and npm
-- Electron 45, React 19, TypeScript 7, Vite 8, electron-vite 6, zustand 5
+- Rust stable (edition 2024) and Cargo. The app targets macOS with GPUI's macOS backend.
+- The original Electron app lives on branch `main`; it needs Node 20+/npm and the toolchain
+  listed there. This branch is the native Rust port.
 
 ## Run from source
 
 ```bash
-npm install
-npm run dev      # electron-vite dev (renderer + main with hot reload)
+cargo run --release      # build and run the native app
+cargo test               # unit tests (parser, search, templates, persistence)
+cargo build --release    # optimized binary in target/release/
 ```
 
-Useful scripts:
+The workspace is stored in `data.json` (next to the data directory, or under
+`$INKWELL_USER_DATA` when set), with `data.backup.json` kept from the first save. Set
+`INKWELL_USER_DATA=/some/path` to override it (useful for tests or portable setups).
 
-```bash
-npm run build        # build main/preload/renderer into out/
-npm run start        # run the built app
-npm run typecheck    # TypeScript checks for node + web configs
-npm run package      # unsigned macOS build in dist/ (--dir)
-npm run dist         # macOS DMG + zip (arm64/x64) via electron-builder
-npm run test:e2e     # build, then run both end-to-end suites (Playwright _electron)
-```
-
-The app stores its workspace in `data.json` under the Electron `userData` directory
-(by default `~/Library/Application Support/Inkwell`). Set `INKWELL_USER_DATA=/some/path`
-to override it (useful for tests or portable setups).
+The Electron app's npm scripts (`npm run dev`, `npm run build`, `npm run dist`,
+`npm run test:e2e`) apply to branch `main`, not to this native branch.
 
 ## Quick start
 
@@ -54,23 +51,24 @@ to override it (useful for tests or portable setups).
    cheatsheet, a roadmap, and a few notes/notebooks/tags. Everything is editable; use
    Settings → Data & Backup → Reset Workspace to restore it.
 2. Create a note with **⌘N** (Ctrl+N elsewhere), type a title, then Markdown in the editor.
-   Switch with **⌘E** (preview) or **⌘P** (split).
+   Switch with **⌘E** (preview) or **⌘⇧E** (split).
 3. Organise with the notebook tree (create/rename/delete via right-click or the ⌘⇧N new-notebook
    command), tags (the `+` in the editor meta row, or the Tags sidebar), and statuses (the dot
    menu in the meta row).
 4. Search with the filter field: `tag:reference`, `book:projects`, `status:active`,
    `title:roadmap`, `body:mermaid`, `"quoted phrase"`, and `-tag:shortcuts` exclusions.
    In a notebook/status/tag view the scope chip switches the filter to all notes.
-5. Open **⌘K** for Telescope. Type a prefix + Space to scope: `> ` commands, `b ` notebooks,
-   `t ` tags, `#` headings in the current note, `h ` themes. Enter runs/opens, ⌘↵ uses the
-   secondary action (e.g. create as workspace / search with tag / open as workspace), ⇧↵ the
-   other (move current note / tag current note / move current note here).
-6. Templates: **⌘T** or the palette command `Use Template…` opens the picker. Apply to the open
-   note (⌘↵ creates a new note instead). In the Templates workspace you can customize/fork a
-   built-in, rename, duplicate, delete and pin templates.
+5. Open **⌘⇧P** (Ctrl+Shift+P on Windows and Linux) for Telescope. Search across the workspace by
+   note title or contents, notebook, tag, command name, or a shortcut like `Cmd+K` on macOS or `Ctrl+K` on Windows and Linux.
+   Add a prefix and space to narrow the results: `n ` notes, `b ` notebooks, `t ` tags,
+   `> ` commands, or `k ` keyboard shortcuts. Enter opens the result or runs the command.
+6. Templates: **⌘T** opens the picker with search, a preview and recent templates. In the
+   Templates view you can create/edit custom templates, fork built-ins, and duplicate/delete
+   them; clicking a built-in creates a note.
 7. Back up: Settings → Data & Backup → Export Backup…; restore with Import Backup… (replaces
-   the workspace after confirmation). Import Markdown files into an “Imported” notebook.
-   Export a single note with its context menu → Export as Markdown… / Export as HTML….
+   the workspace after confirmation). Import Markdown files or a whole folder; frontmatter
+   `title`, `tags`, `status` and `notebook:` are honored. Export a note from its context menu
+   → Export as Markdown… / Export as HTML….
 
 ### Search qualifiers
 
@@ -86,26 +84,34 @@ to override it (useful for tests or portable setups).
 Result cards highlight matches; qualifier chips appear while typing free words, and the scope
 chip shows whether the filter is view-scoped or global.
 
+### Pasting images
+
+Copy an image or an image file in Finder, then paste into the note body with **⌘V** (Ctrl+V
+elsewhere). The Markdown editor inserts an image reference. Preview and Side-by-side mode display
+the image. Pasted images are stored in the workspace and included in JSON backups and Markdown
+and HTML exports.
+
 ## Keyboard shortcuts (macOS labels; Ctrl replaces ⌘ elsewhere)
 
 | Action | Shortcut |
 | --- | --- |
 | New note / new notebook | ⌘N / ⌘⇧N |
-| Template picker / Telescope / Preferences | ⌘T / ⌘K / ⌘, |
+| Template picker / Telescope / Preferences | ⌘T / ⌘⇧P / ⌘, |
 | Toggle sidebar / distraction-free | ⌘/ / ⌘⇧D |
-| Toggle appearance / All Notes / Templates / Trash | ⌥⌘T / ⌘1 / ⌘2 / ⌘3 |
+| Toggle appearance / All Notes / Templates / Trash | ⌘⇧Y / ⌘1 / ⌘2 / ⌘3 |
 | Focus search / toggle search scope | ⌘⇧F / ⌥⌘⇧F |
-| Preview / split / save | ⌘E / ⌘P / ⌘S |
-| Copy note link | ⌥⌘L |
+| Preview / split / save | ⌘E / ⌘⇧E / ⌘S |
+| Copy note link | ⌘⇧O |
 | Bold / italic / strikethrough / code / inline code | ⌘B / ⌘I / ⌘⇧X / ⌘⇧C / ⌥⌘C |
 | Code block / H1–H4 / bullet & numbered lists / task / quote | ⌥⌘C / ⌥⌘1–4 / ⌘⇧7–9 / ⌘⇧. |
-| Pin / duplicate / trash / select all | ⌘⇧P / ⌘D / ⌘⌫ / ⌘A |
+| Toggle pin / unpin | ⌘K |
+| Duplicate / trash / select all | ⌘D / ⌘⌫ / ⌘A |
+| Delete permanently (Trash only, with confirmation) | ⌘⇧⌫ |
 | Back / forward (note history) | ⌘←/→ (Alt+←/→ elsewhere) |
 | Editor formats | apply inside the editor (Markdown-aware); list view actions use the context menus |
 
-The Keymap preferences tab lists every binding (39 entries) and where each applies. The native
-menu displays accelerators but the renderer owns key handling, so behaviour is consistent
-inside and outside the editor.
+The Keymap preferences tab lists the current bindings. The app handles key events natively,
+and editor formats apply while the body editor is focused.
 
 ## Templates
 
@@ -115,65 +121,96 @@ with `{{date}}`/`{{time}}`/`{{datetime}}` tokens, and a Markdown body. Applying 
 note replaces the body, merges/creates tags, sets the status only if the note has none, and
 keeps the title when non-empty. Creating from a template places the new note in the current
 notebook (or last used notebook). Custom templates are notes flagged as templates; the
-Templates workspace can edit, fork, rename, duplicate, delete and pin them, and recent
+Templates view can create/edit them, fork built-ins, and duplicate/delete them, and recent
 templates appear at the top of the picker.
 
 ## Data, backup & privacy
 
 - Workspace: one JSON file (`{ version, savedAt, data }`) with notebooks, tags, notes and
   settings. Writes are atomic (temp file + rename); the first save of a session keeps
-  `data.backup.json`.
+  `data.backup.json`. The active workspace (a notebook) is stored in settings and restored on
+  startup; while it is active, note views are scoped to that notebook and its sub-notebooks.
 - Autosave runs shortly after changes; the sidebar footer shows the save state and saves now
   when clicked (⌘S).
 - Backup export is a complete JSON snapshot; import replaces the workspace after a confirmation
-  dialog. Markdown imports strip YAML frontmatter, prefer a frontmatter title (leaving the body
-  intact) or fall back to a leading `# H1` (which is removed and used as the title), and place
-  notes in an “Imported” notebook.
+  dialog. Markdown imports (files or a folder) use the current/last notebook unless a
+  `notebook:` frontmatter path matches, read frontmatter `title`/`tags`/`status`, and keep the
+  body intact (falling back to a leading `# H1` or the filename for the title).
 - Everything stays on your machine by default. The app has no telemetry and makes no network
   calls; external links opened from notes are handed to the OS browser.
 
 ## Project structure
 
+The working tree contains the native Rust port (GPUI + gpui-icons). The original
+Electron source is preserved in the git history (branch `main`).
+
 ```
-src/main/index.ts            Electron main: windows, menu, IPC, persistence, dialogs
-src/preload/index.ts         contextBridge API exposed to the renderer
-src/renderer/src/
-  components/                sidebar, list, editor, preview, palette, pickers, templates,
-                            settings, dialogs, context menu, toasts, shared UI
-  store/useStore.ts          zustand store + actions/normalization
-  store/selectors.ts         view filtering / note ordering
-  lib/                       search, templates, markdown, notebooks, toc, fuzzy, shortcuts,
-                            export, persistence, links, text, time, editor bridge
-  data/                      seed workspace, built-in templates, themes/tag colours
-  styles.css                 theme variables + all component styles
-tests/                       Playwright _electron E2E suites (notes flows, backup/import/export)
-tests/README.md              E2E usage/notes
-docs/screenshots/            README screenshots
-electron-builder.yml         packaging configuration
-resources/                   app icon (png/icns)
-tools/make-icon.mjs          regenerates resources/icon.png
-CONTRIBUTING.md              contribution guide
-CODE_OF_CONDUCT.md           community expectations
-LICENSE                      MIT license + clean-room note
-PLAN.md                      reverse-engineering notes, feature matrix, architecture, data model,
-                            UI spec, roadmap, legal/clean-room notes
+Cargo.toml                  Rust package manifest (gpui, gpui-platform, gpui-icons, serde)
+Cargo.lock                  lockfile
+src/main.rs                 native entry point
+src/app/mod.rs              GPUI shell state and application startup
+src/app/sidebar.rs          workspace navigation and sidebar controls
+src/app/note_list.rs        note and template lists
+src/app/editor_view.rs      editor layout, toolbar, and mode controls
+src/app/markdown.rs         Markdown preview rendering
+src/app/rich_preview.rs     Native Mermaid and LaTeX rendering and cache
+src/app/settings.rs         preferences and theme settings
+src/app/                    shortcuts, dialogs, menus, overlays, and workspace actions
+src/data.rs                 data model + seed loading
+src/theme.rs                the 8 themes (shell tokens)
+src/persist.rs              data.json load/save (atomic write, backup on first save)
+src/seed.json               first-run workspace seed (notebooks, tags, notes, settings)
+PLAN.md                    reverse-engineering notes, feature matrix, architecture, data model
+UI-GUIDE.md                 strict visual spec (tokens, layout, chrome, component rules, icon policy)
+NATIVE-PLAN.md             decision record for the native (no webview) Rust rewrite
+README.md, LICENSE, CONTRIBUTING.md, CODE_OF_CONDUCT.md
+tests/ (in git history)   Electron E2E suites (not ported yet)
+docs/screenshots/          README screenshots (from git history)
 ```
 
 ## Packaging & distribution
 
-`electron-builder.yml` produces a macOS DMG + zip (arm64/x64) and a Linux zip, with the Inkwell
-icon and a drag-to-Applications DMG layout. `npm run dist` builds and packages; `npm run package`
-makes an unpackaged directory for quick inspection.
+The canonical application identifier is `INKWELL_APP_ID` in `CMakeLists.txt`.
+It supplies the macOS bundle identifier, Debian package name and Linux desktop
+file name, and Windows installer registry key. Future platform packages should
+use this same value wherever the platform supports an application identifier.
 
-- Code signing and notarization are not configured with credentials. For public distribution,
-  configure your Apple Developer identity/`notarize` settings (or distribute unsigned with the
-  usual Gatekeeper warning).
-- The packaged app is ASAR-wrapped and includes only `out/**`, `package.json` and the docs/icon
-  referenced by the build; renderer dependencies are bundled.
-- Unpackaged/dev runs may show an Electron warning about `unsafe-eval` (Mermaid/eval-style
-  rendering needs it there); packaged builds use the app CSP and do not.
+Install Rust and CMake, then run `make package` on the destination platform.
+The output is written to `build/`:
+
+- macOS: a DMG containing Inkwell.app.
+- Windows: an EXE installer (requires NSIS on the build machine).
+- Linux: a Debian package (requires `dpkg-deb` and `dpkg-shlibdeps`).
+
+For platform and architecture selection, use `make build-mac ARCH=arm`,
+`make build-win ARCH=x86`, or `make build-linux ARCH="x86 arm"`. Here `x86`
+means 64-bit x86 and `arm` means 64-bit ARM. Omit `ARCH` for the host
+architecture. Install any needed Rust targets with `rustup target add <triple>`;
+other compiler, linker, system library, and packaging dependencies must also be
+available for that architecture. Artifacts are placed under
+`build/<platform>/<architecture>/`.
+
+`make build-all ARCH="x86 arm"` builds the selected architectures for the
+current host and reports the other platforms as unbuilt, returning a failure
+status. Run it on macOS, Windows and Linux hosts (or platform-specific CI
+runners) for the full matrix. Cross-platform builds are not configured.
+
+`make build` compiles without packaging. On systems without Make, run
+`cmake -S . -B build`, `cmake --build build --config Release`, then
+`cmake --build build --config Release --target package`.
+
+The native app currently targets macOS. The Windows and Linux installer
+configuration is a starting point and requires a working native GPUI build and
+its system dependencies; these platforms have not been verified. Building on
+macOS does not produce Windows or Linux installers. Optional Rust targets can be
+set with `-DINKWELL_CARGO_TARGET=<target-triple>` in `CMAKE_ARGS`, but CMake
+does not install cross-compilers or change the installer platform. Signing and
+macOS notarization are not configured.
 
 ## Troubleshooting
+
+> The npm/Electron commands below apply to branch `main`; for the native app use
+> `cargo build --release` / `cargo test`.
 
 - **Blank window / build errors:** run `npm run build` and `npm run typecheck`; ensure `out/`
   exists (the dev server builds on demand).
