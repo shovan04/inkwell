@@ -2425,6 +2425,7 @@ dependencies = [
 name = "inkwell"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "gpui",
  "gpui-icons",
  "gpui_platform",
@@ -2443,6 +2444,7 @@ dependencies = [
  "time",
  "two-face",
  "unicode-segmentation",
+ "uuid",
 ]
 
 [[package]]

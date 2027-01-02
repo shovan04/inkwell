@@ -84,6 +84,13 @@ The Electron app's npm scripts (`npm run dev`, `npm run build`, `npm run dist`,
 Result cards highlight matches; qualifier chips appear while typing free words, and the scope
 chip shows whether the filter is view-scoped or global.
 
+### Pasting images
+
+Copy an image or an image file in Finder, then paste into the note body with **⌘V** (Ctrl+V
+elsewhere). The Markdown editor inserts an image reference. Preview and Side-by-side mode display
+the image. Pasted images are stored in the workspace and included in JSON backups and Markdown
+and HTML exports.
+
 ## Keyboard shortcuts (macOS labels; Ctrl replaces ⌘ elsewhere)
 
 | Action | Shortcut |
