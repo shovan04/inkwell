@@ -157,7 +157,7 @@ impl InkwellShell {
         note_items.push(MenuItem::separator());
         note_items.push(
             MenuItem::action("Manage Tags…", note_action(MenuAction::ManageTags))
-                .disabled(note_disabled),
+                .disabled(self.dialog.is_some() || self.palette_open || self.template_picker_open || self.link_picker_open),
         );
         note_items.push(MenuItem::separator());
         note_items.push(

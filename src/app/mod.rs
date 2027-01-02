@@ -158,6 +158,7 @@ actions!(
     [
         TogglePalette,
         DismissPalette,
+        SubmitDialog,
         NewNote,
         ToggleDistractionFree,
         OpenSettings,
@@ -979,6 +980,7 @@ struct InkwellShell {
     search_cursor: SearchCursor,
     search_global: bool,
     dialog: Option<DialogState>,
+    return_to_tag_manager: bool,
     dialog_name: String,
     dialog_editor: Entity<TextEditor>,
     dialog_icon: String,
@@ -1303,6 +1305,7 @@ impl InkwellShell {
             preview_scroll: ScrollHandle::new(),
             diagram_zoom: HashMap::new(),
             dialog: None,
+            return_to_tag_manager: false,
             dialog_name: String::new(),
             dialog_editor,
             dialog_icon: String::new(),
@@ -1393,7 +1396,7 @@ impl InkwellShell {
             || self.settings_focus.contains_focused(window, cx)
             || self.template_picker_focus.is_focused(window)
             || self.link_picker_focus.is_focused(window)
-            || self.dialog_focus.is_focused(window)
+            || self.dialog_focus.contains_focused(window, cx)
             || self.menu_focus.is_focused(window);
         if !overlay_focused {
             let current = window.focused(cx).or_else(|| {

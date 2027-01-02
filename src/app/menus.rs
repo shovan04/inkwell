@@ -94,7 +94,7 @@ impl InkwellShell {
             lines.push(format!("# {title}"));
             lines.push(String::new());
         }
-        lines.push(body);
+        lines.push(crate::attachments::portable_markdown(&body, &self.data.attachments));
         lines.join("\n").trim_end().to_string() + "\n"
     }
 

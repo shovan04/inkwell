@@ -254,28 +254,6 @@ impl InkwellShell {
         }
     }
 
-    pub(super) fn rename_tag(&mut self, id: &str, name: &str) -> bool {
-        let clean = clean_tag_name(name);
-        if clean.is_empty() {
-            return false;
-        }
-        if self
-            .data
-            .tags
-            .iter()
-            .any(|t| t.id != id && t.name.eq_ignore_ascii_case(&clean))
-        {
-            return false;
-        }
-        if let Some(tag) = self.data.tags.iter_mut().find(|t| &t.id == id) {
-            tag.name = clean;
-            self.persist();
-            true
-        } else {
-            false
-        }
-    }
-
     pub(super) fn set_tag_color(&mut self, id: &str, color: &str, cx: &mut Context<Self>) {
         if let Some(tag) = self.data.tags.iter_mut().find(|t| &t.id == id) {
             tag.color = color.to_string();

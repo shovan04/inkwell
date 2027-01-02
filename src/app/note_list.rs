@@ -577,6 +577,7 @@ impl InkwellShell {
                             .flex()
                             .items_center()
                             .gap(px(2.))
+                            .block_mouse_except_scroll()
                             .child(self.sidebar_restore_control(&theme, cx))
                             .when_some(tag_to_edit, |el, tag_id| {
                                 el.child(
