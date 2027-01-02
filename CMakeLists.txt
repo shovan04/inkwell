@@ -54,7 +54,8 @@ if(APPLE)
   set(CPACK_GENERATOR DragNDrop)
   set(CPACK_DMG_VOLUME_NAME "Inkwell")
   set(CPACK_DMG_BACKGROUND_IMAGE "${CMAKE_CURRENT_SOURCE_DIR}/resources/dmg-background.png")
-  set(CPACK_DMG_DS_STORE_SETUP_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/cmake/DMGLayout.applescript")
+  # The saved Finder layout references .background/background.png inside the DMG.
+  set(CPACK_DMG_DS_STORE "${CMAKE_CURRENT_SOURCE_DIR}/resources/dmg-layout.DS_Store")
 elseif(WIN32)
   # NSIS must be installed on the Windows build machine.
   set(CPACK_GENERATOR NSIS)
