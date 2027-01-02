@@ -1,5 +1,9 @@
 use super::*;
 
+pub(super) fn submit_dialog_binding() -> KeyBinding {
+    KeyBinding::new("enter", SubmitDialog, Some("Dialog"))
+}
+
 impl InkwellShell {
     pub(super) fn open_dialog(
         &mut self,
@@ -8,6 +12,14 @@ impl InkwellShell {
         cx: &mut Context<Self>,
     ) {
         self.link_picker_open = false;
+        if self.tag_popover_open {
+            self.close_tag_popover(cx);
+        }
+        self.return_to_tag_manager = matches!(self.dialog, Some(DialogState::ManageTags))
+            && matches!(
+                state,
+                DialogState::NewTag | DialogState::RenameTag { .. } | DialogState::DeleteTag { .. }
+            );
         self.capture_overlay_focus(window, cx);
         let (name, icon, color, target) = match &state {
             DialogState::NewNotebook { .. } => {
@@ -100,6 +112,7 @@ impl InkwellShell {
         };
         self.settings_open = false;
         let manage_tags = matches!(state, DialogState::ManageTags);
+        let select_name = matches!(state, DialogState::RenameTag { .. });
         let placeholder = match &state {
             DialogState::NewTag | DialogState::RenameTag { .. } => "e.g. research",
             _ => "e.g. Reading list",
@@ -108,6 +121,9 @@ impl InkwellShell {
         self.dialog_editor.update(cx, |editor, cx| {
             editor.set_placeholder(placeholder.into(), cx);
             editor.set_content(&name, window, cx);
+            if select_name {
+                editor.select_all_text(window, cx);
+            }
         });
         self.dialog_name = name;
         self.dialog_icon = icon;
@@ -125,9 +141,29 @@ impl InkwellShell {
 
     pub(super) fn close_dialog(&mut self, cx: &mut Context<Self>) {
         self.dialog = None;
+        self.return_to_tag_manager = false;
         self.dialog_error = None;
         self.overlay_focus_pending = true;
         cx.notify();
+    }
+
+    pub(super) fn dismiss_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.return_to_tag_manager {
+            self.open_dialog(DialogState::ManageTags, window, cx);
+        } else {
+            self.close_dialog(cx);
+        }
+    }
+
+    pub(super) fn confirm_dialog(
+        &mut self,
+        _: &SubmitDialog,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dialog_submit_enabled() {
+            self.submit_dialog(window, cx);
+        }
     }
 
     pub(super) fn dialog_submit_enabled(&self) -> bool {
@@ -151,18 +187,11 @@ impl InkwellShell {
         cx: &mut Context<Self>,
     ) {
         match event.keystroke.key.as_str() {
-            "escape" => {
-                self.close_dialog(cx);
-                cx.stop_propagation();
-            }
-            "enter" | "return" | "\r" => {
-                if self.dialog_submit_enabled() {
-                    self.submit_dialog(window, cx);
-                }
-                cx.stop_propagation();
-            }
-            _ => {}
+            "escape" => self.dismiss_dialog(window, cx),
+            "enter" | "return" | "\r" => self.confirm_dialog(&SubmitDialog, window, cx),
+            _ => return,
         }
+        cx.stop_propagation();
     }
 
     pub(super) fn submit_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -211,47 +240,35 @@ impl InkwellShell {
                     return;
                 }
                 if let Some(id) = self.create_tag(&name, &color) {
-                    self.view = View::Tag(id.clone());
-                    self.search.clear();
-                    self.search_global = true;
-                    self.close_dialog(cx);
-                    self.restore_focus_after_dialog(window, cx);
+                    if self.return_to_tag_manager {
+                        self.dismiss_dialog(window, cx);
+                    } else {
+                        self.view = View::Tag(id);
+                        self.search.clear();
+                        self.search_global = true;
+                        self.close_dialog(cx);
+                        self.restore_focus_after_dialog(window, cx);
+                    }
                     self.push_toast(format!("Tag “{name}” created"), ToastKind::Success, cx);
-                    let _ = id;
                 }
             }
             DialogState::RenameTag { id } => {
                 let name = clean_tag_name(&self.dialog_name);
-                let color = self.dialog_color.clone();
-                if name.is_empty() {
-                    self.dialog_error = Some("Tag name can’t be empty.".into());
-                    cx.notify();
-                    return;
-                }
-                if self
-                    .data
-                    .tags
-                    .iter()
-                    .any(|t| t.id != id && t.name.eq_ignore_ascii_case(&name))
-                {
-                    self.dialog_error = Some("A tag with that name already exists.".into());
-                    cx.notify();
-                    return;
-                }
-                if self.rename_tag(&id, &name) {
-                    if !color.is_empty() {
-                        self.set_tag_color(&id, &color, cx);
+                match data::edit_tag(&mut self.data.tags, &id, &name, &self.dialog_color) {
+                    Ok(()) => {
+                        self.persist();
+                        self.dismiss_dialog(window, cx);
+                        self.push_toast(format!("Tag “{name}” updated"), ToastKind::Success, cx);
                     }
-                    self.close_dialog(cx);
-                    self.restore_focus_after_dialog(window, cx);
-                } else {
-                    self.dialog_error = Some("A tag with that name already exists.".into());
-                    cx.notify();
+                    Err(error) => {
+                        self.dialog_error = Some(error.into());
+                        cx.notify();
+                    }
                 }
             }
             DialogState::DeleteTag { id } => {
                 self.delete_tag(&id, window, cx);
-                self.close_dialog(cx);
+                self.dismiss_dialog(window, cx);
             }
             DialogState::EmptyTrash => {
                 self.empty_trash(window, cx);
@@ -1316,5 +1333,28 @@ impl InkwellShell {
                 )
                 .into_any_element(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enter_submits_a_dialog_from_its_text_editor() {
+        let mut keymap = gpui::Keymap::default();
+        keymap.add_bindings(editor::key_bindings());
+        keymap.add_bindings([submit_dialog_binding()]);
+        let key = gpui::Keystroke::parse("enter").unwrap();
+        let editor = gpui::KeyContext::parse("Editor").unwrap();
+        let dialog = gpui::KeyContext::parse("Dialog").unwrap();
+
+        let (bindings, _) =
+            keymap.bindings_for_input(std::slice::from_ref(&key), &[dialog, editor.clone()]);
+        assert_eq!(bindings.len(), 1);
+        assert!(bindings[0].action().partial_eq(&SubmitDialog));
+
+        let (bindings, _) = keymap.bindings_for_input(&[key], &[editor]);
+        assert!(bindings[0].action().partial_eq(&editor::Newline));
     }
 }

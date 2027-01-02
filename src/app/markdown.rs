@@ -37,6 +37,46 @@ impl InkwellShell {
         cx: &mut Context<Self>,
         paragraph_ids: &std::cell::Cell<usize>,
     ) -> Div {
+        if inlines.iter().any(|inline| inline.image.is_some()) {
+            let mut row = div().w_full().flex().flex_col().gap(px(6.));
+            for group in inlines.chunk_by(|a, b| a.image.is_none() && b.image.is_none()) {
+                let inline = &group[0];
+                if let Some(url) = &inline.image {
+                    let alt = if inline.text.is_empty() { "Image" } else { &inline.text };
+                    let image = crate::attachments::preview_image(url, &self.data.attachments);
+                    if image.is_none() && ["https://", "http://"].iter().any(|prefix| url.starts_with(prefix)) {
+                        let mut link = inline.clone();
+                        link.link = link.image.take();
+                        row = row.child(self.render_inlines(&[link], theme, base_color, size, weight, cx, paragraph_ids));
+                        continue;
+                    }
+                    let id = paragraph_ids.get();
+                    paragraph_ids.set(id + 1);
+                    row = row.child(
+                        div()
+                            .id(("preview-image", id))
+                            .min_w(px(0.))
+                            .role(gpui::Role::Image)
+                            .aria_label(alt.to_owned())
+                            .child(if let Some(image) = image {
+                                let fallback = format!("Image unavailable: {alt}");
+                                gpui::img(image)
+                                    .id(("preview-image-data", id))
+                                    .max_w_full()
+                                    .max_h(px(520.))
+                                    .object_fit(gpui::ObjectFit::Contain)
+                                    .with_fallback(move || div().child(fallback.clone()).into_any_element())
+                                    .into_any_element()
+                            } else {
+                                div().text_color(theme.text_3()).child(alt.to_owned()).into_any_element()
+                            }),
+                    );
+                } else {
+                    row = row.child(self.render_inlines(group, theme, base_color, size, weight, cx, paragraph_ids));
+                }
+            }
+            return row;
+        }
         // GPUI text runs cannot contain inline images. Wrap individual words and
         // typeset math images together so formulas can flow with surrounding text.
         if inlines.iter().any(|inline| inline.math) {

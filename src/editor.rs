@@ -108,13 +108,13 @@ pub(crate) fn key_bindings() -> impl IntoIterator<Item = KeyBinding> {
         KeyBinding::new("ctrl-a", SelectAll, ctx),
         KeyBinding::new("cmd-c", Copy, ctx),
         KeyBinding::new("cmd-x", Cut, ctx),
-        KeyBinding::new("cmd-v", Paste, ctx),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-v" }, Paste, ctx),
         KeyBinding::new("cmd-z", Undo, ctx),
         KeyBinding::new("shift-cmd-z", Redo, ctx),
         KeyBinding::new("ctrl-z", Undo, ctx),
         KeyBinding::new("shift-ctrl-z", Redo, ctx),
         KeyBinding::new("ctrl-y", Redo, ctx),
-        KeyBinding::new("enter", Newline, Some("Editor && !TagPicker")),
+        KeyBinding::new("enter", Newline, Some("Editor && !TagPicker && !Dialog")),
         KeyBinding::new("tab", InsertTab, ctx),
     ]
 }
@@ -333,6 +333,8 @@ fn word_range_at(text: &str, index: usize) -> Range<usize> {
 
 pub struct TextEditor {
     note_editor: bool,
+    pasted_images: crate::attachments::Attachments,
+    paste_error: Option<String>,
     search_highlights: Vec<String>,
     search_ranges: Vec<(usize, usize)>,
     cursor_visible: bool,
@@ -361,6 +363,8 @@ impl TextEditor {
         Self {
             focus_handle,
             note_editor: false,
+            pasted_images: Default::default(),
+            paste_error: None,
             search_highlights: Vec::new(),
             search_ranges: Vec::new(),
             cursor_visible: true,
@@ -1004,6 +1008,10 @@ impl TextEditor {
     }
 
     fn select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_all_text(window, cx);
+    }
+
+    pub fn select_all_text(&mut self, window: &Window, cx: &mut Context<Self>) {
         let end = self.content.len();
         self.selected_range = 0..end;
         self.selection_reversed = false;
@@ -1058,11 +1066,43 @@ impl TextEditor {
         self.redo(&Redo, window, cx);
     }
 
+    pub fn take_pasted_images(&mut self) -> (crate::attachments::Attachments, Option<String>) {
+        (std::mem::take(&mut self.pasted_images), self.paste_error.take())
+    }
+
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if self.config.read_only {
             return;
         }
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+        let Some(clipboard) = cx.read_from_clipboard() else {
+            return;
+        };
+        if self.note_editor && self.config.multiline {
+            match crate::attachments::images_from_clipboard(&clipboard) {
+                Ok(Some(images)) => {
+                    let range = self.marked_range.as_ref().unwrap_or(&self.selected_range);
+                    let before = &self.content[..range.start];
+                    let after = &self.content[range.end..];
+                    let leading = if before.is_empty() || before.ends_with("\n\n") {
+                        ""
+                    } else if before.ends_with('\n') { "\n" } else { "\n\n" };
+                    let trailing = if after.starts_with("\n\n") {
+                        ""
+                    } else if after.starts_with('\n') { "\n" } else { "\n\n" };
+                    let text = format!("{leading}{}{trailing}", images.markdown);
+                    self.pasted_images.extend(images.attachments);
+                    self.insert_text_from_input(&text, None, window, cx);
+                    return;
+                }
+                Err(error) => {
+                    self.paste_error = Some(error);
+                    cx.notify();
+                    return;
+                }
+                Ok(None) => {}
+            }
+        }
+        if let Some(text) = clipboard.text() {
             self.insert_text_from_input(&text, None, window, cx);
         }
     }

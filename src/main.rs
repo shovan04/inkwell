@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+mod attachments;
 mod data;
 mod editor;
 mod fuzzy_search;

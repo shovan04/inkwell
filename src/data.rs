@@ -91,7 +91,32 @@ pub struct PersistedData {
     pub notebooks: Vec<Notebook>,
     pub tags: Vec<Tag>,
     pub notes: Vec<Note>,
+    #[serde(default, skip_serializing_if = "crate::attachments::Attachments::is_empty")]
+    pub attachments: crate::attachments::Attachments,
     pub settings: Settings,
+}
+
+/// Update a workspace tag without changing the IDs stored on notes.
+pub(crate) fn edit_tag(
+    tags: &mut [Tag],
+    id: &str,
+    name: &str,
+    color: &str,
+) -> Result<(), &'static str> {
+    if name.is_empty() {
+        return Err("Tag name can’t be empty.");
+    }
+    if tags.iter().any(|tag| tag.id != id && tag.name.eq_ignore_ascii_case(name)) {
+        return Err("A tag with that name already exists.");
+    }
+    let tag = tags.iter_mut()
+        .find(|tag| tag.id == id)
+        .ok_or("This tag no longer exists.")?;
+    tag.name = name.to_string();
+    if !color.is_empty() {
+        tag.color = color.to_string();
+    }
+    Ok(())
 }
 
 /// Soft-delete live notes and return the IDs that changed.
@@ -163,6 +188,25 @@ pub fn seed_data() -> PersistedData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editing_a_tag_updates_name_and_color_without_detaching_it() {
+        let mut data = seed_data();
+        let tag = data.tags[0].clone();
+        let note_tags = data.notes.iter().map(|note| note.tags.clone()).collect::<Vec<_>>();
+        let duplicate = data.tags[1].name.to_ascii_uppercase();
+        assert!(edit_tag(&mut data.tags, &tag.id, &duplicate, "#123456").is_err());
+        assert_eq!(data.tags[0].color, tag.color);
+
+        edit_tag(&mut data.tags, &tag.id, "Updated tag", "#123456").unwrap();
+        assert_eq!(data.tags[0].id, tag.id);
+        assert_eq!(data.tags[0].name, "Updated tag");
+        assert_eq!(data.tags[0].color, "#123456");
+        assert_eq!(
+            data.notes.iter().map(|note| note.tags.clone()).collect::<Vec<_>>(),
+            note_tags
+        );
+    }
 
     #[test]
     fn seed_data_parses() {

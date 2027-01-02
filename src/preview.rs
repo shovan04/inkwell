@@ -20,6 +20,7 @@ pub struct Inline {
     pub strike: bool,
     pub code: bool,
     pub link: Option<String>,
+    pub image: Option<String>,
     pub math: bool,
     pub highlight: bool,
     /// Footnote reference label, rendered as a superscript when set.
@@ -35,6 +36,7 @@ impl Inline {
             strike: false,
             code: false,
             link: None,
+            image: None,
             math: false,
             highlight: false,
             sup: None,
@@ -192,7 +194,7 @@ fn escape_link_text(s: &str) -> String {
 // ---- event parsing ----
 
 fn push_inline(out: &mut Vec<Inline>, mut inline: Inline) {
-    if inline.text.is_empty() {
+    if inline.text.is_empty() && inline.image.is_none() {
         return;
     }
     if let Some(last) = out.last_mut()
@@ -200,6 +202,7 @@ fn push_inline(out: &mut Vec<Inline>, mut inline: Inline) {
         && last.italic == inline.italic
         && last.strike == inline.strike
         && last.code == inline.code
+        && last.image.is_none() && inline.image.is_none()
         && last.link == inline.link
         && last.math == inline.math
         && last.highlight == inline.highlight
@@ -252,7 +255,7 @@ fn parse_inlines(events: &[Event], pos: &mut usize) -> Vec<Inline> {
                 strike = strike.saturating_sub(1);
                 *pos += 1;
             }
-            Event::End(TagEnd::Link) | Event::End(TagEnd::Image) => {
+            Event::End(TagEnd::Link) => {
                 link = None;
                 *pos += 1;
             }
@@ -274,8 +277,19 @@ fn parse_inlines(events: &[Event], pos: &mut usize) -> Vec<Inline> {
                 *pos += 1;
             }
             Event::Start(Tag::Image { dest_url, .. }) => {
-                link = Some(dest_url.to_string());
+                let mut image = Inline::plain("");
+                image.image = Some(dest_url.to_string());
                 *pos += 1;
+                while let Some(event) = events.get(*pos) {
+                    *pos += 1;
+                    match event {
+                        Event::End(TagEnd::Image) => break,
+                        Event::Text(text) | Event::Code(text) => image.text.push_str(text),
+                        Event::SoftBreak | Event::HardBreak => image.text.push(' '),
+                        _ => {}
+                    }
+                }
+                push_inline(&mut out, image);
             }
             Event::Start(_) | Event::Rule => break,
             Event::Text(text) => {
@@ -288,6 +302,7 @@ fn parse_inlines(events: &[Event], pos: &mut usize) -> Vec<Inline> {
                         strike: strike > 0,
                         code: false,
                         link: link.clone(),
+                        image: None,
                         math: false,
             highlight: false,
                         sup: None,
@@ -305,6 +320,7 @@ fn parse_inlines(events: &[Event], pos: &mut usize) -> Vec<Inline> {
                         strike: strike > 0,
                         code: true,
                         link: link.clone(),
+                        image: None,
                         math: false,
             highlight: false,
                         sup: None,
@@ -322,6 +338,7 @@ fn parse_inlines(events: &[Event], pos: &mut usize) -> Vec<Inline> {
                         strike: false,
                         code: true,
                         link: None,
+                        image: None,
                         math: true,
             highlight: false,
                         sup: None,
@@ -339,6 +356,7 @@ fn parse_inlines(events: &[Event], pos: &mut usize) -> Vec<Inline> {
                         strike: strike > 0,
                         code: false,
                         link: link.clone(),
+                        image: None,
                         math: false,
             highlight: false,
                         sup: None,
@@ -356,6 +374,7 @@ fn parse_inlines(events: &[Event], pos: &mut usize) -> Vec<Inline> {
                         strike: strike > 0,
                         code: false,
                         link: link.clone(),
+                        image: None,
                         math: false,
             highlight: false,
                         sup: None,
@@ -373,6 +392,7 @@ fn parse_inlines(events: &[Event], pos: &mut usize) -> Vec<Inline> {
                         strike: false,
                         code: false,
                         link: None,
+                        image: None,
                         math: false,
             highlight: false,
                         sup: Some(label.to_string()),
